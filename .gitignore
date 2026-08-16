@@ -1,0 +1,20 @@
+# python generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# venv
+.venv
+
+# tooling caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# data and analysis artifacts (see CLAUDE.md)
+data/
+outputs/
+.ipynb_checkpoints/

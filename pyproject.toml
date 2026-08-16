@@ -1,0 +1,78 @@
+[project]
+name = "novel-popularity"
+version = "0.1.0"
+description = "Relating Goodreads popularity to the temporal structure of LLM token surprisal in novels"
+authors = [
+    { name = "Rn86222", email = "rn86222.light0213@gmail.com" }
+]
+dependencies = []
+readme = "README.md"
+requires-python = ">= 3.12"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.rye]
+managed = true
+dev-dependencies = [
+    "ruff>=0.14.0",
+    "mypy>=1.18.0",
+    "pytest>=8.4.0",
+]
+
+[tool.rye.scripts]
+fmt = { chain = ["fmt:ruff-format", "fmt:ruff-fix-imports"] }
+"fmt:ruff-format" = "ruff format ."
+"fmt:ruff-fix-imports" = "ruff check --select I --fix ."
+lint = "ruff check ."
+typecheck = "mypy src tests"
+test = "pytest"
+check = { chain = ["lint", "typecheck", "test"] }
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/novel_popularity"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle
+    "F",    # pyflakes
+    "I",    # isort
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "SIM",  # flake8-simplify
+    "RUF",  # ruff-specific
+    "NPY",  # numpy-specific
+    "PD",   # pandas-vet
+    "ANN",  # flake8-annotations
+    "PTH",  # use pathlib
+    "ARG",  # unused arguments
+    "TID",  # tidy imports
+]
+
+[tool.ruff.lint.per-file-ignores]
+# fixture 引数は使われなくても副作用のために受け取ることがある
+"tests/**" = ["ARG"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+
+# 型スタブを持たないライブラリを導入したら、ここに module を列挙して個別に許容する。
+# 全体を ignore_missing_imports で潰さないこと。
+# [[tool.mypy.overrides]]
+# module = ["some_lib.*"]
+# ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
