@@ -5,7 +5,33 @@ description = "Relating Goodreads popularity to the temporal structure of LLM to
 authors = [
     { name = "Rn86222", email = "rn86222.light0213@gmail.com" }
 ]
-dependencies = []
+dependencies = [
+    # Pinned to the CUDA 12.6 build: the host driver (535.x) is CUDA 12.2, and
+    # CUDA 12.x minor-version compatibility covers it. The default PyPI wheel is
+    # a CUDA 13 build and fails to initialise on this driver.
+    "torch==2.13.0+cu126",
+    "transformers>=5.15.0",
+    "accelerate>=1.14.0",
+    "numpy>=2.5.2",
+    "scipy>=1.18.0",
+    "pandas>=3.0.5",
+    "statsmodels>=0.14.6",
+    "matplotlib>=3.11.1",
+    "requests>=2.34.2",
+    "tqdm>=4.70.0",
+    "pyarrow>=25.0.1",
+    "pywavelets>=1.9.0",
+    "datasets>=5.0.1",
+    "wtpsplit>=2.2.1",
+    # Nothing here calls torchvision. It is present because transformers 5
+    # imports it from image processors that are reachable by attribute lookup on
+    # the `transformers` namespace, and wtpsplit's `skops` dependency enumerates
+    # that namespace at import time: without torchvision, importing wtpsplit
+    # after transformers dies with a bare `No module named 'torchvision'`. The
+    # alternative is a global constraint that wtpsplit must be imported first,
+    # which nothing in the source can enforce. 7.5 MB against that.
+    "torchvision==0.28.0+cu126",
+]
 readme = "README.md"
 requires-python = ">= 3.12"
 
@@ -13,12 +39,28 @@ requires-python = ">= 3.12"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# find-links (not an index) so PyPI stays the resolution source for everything
+# else; only the pinned +cu126 torch builds are fetched from here.
+[[tool.rye.sources]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126/torch/"
+type = "find-links"
+
+[[tool.rye.sources]]
+name = "pytorch-cu126-torchvision"
+url = "https://download.pytorch.org/whl/cu126/torchvision/"
+type = "find-links"
+
 [tool.rye]
 managed = true
 dev-dependencies = [
     "ruff>=0.14.0",
     "mypy>=1.18.0",
     "pytest>=8.4.0",
+    "pandas-stubs>=3.0.5.260730",
+    "types-tqdm>=4.70.0.20260805",
+    "scipy-stubs>=1.18.0.1",
+    "types-requests>=2.33.0.20260712",
 ]
 
 [tool.rye.scripts]
@@ -26,7 +68,7 @@ fmt = { chain = ["fmt:ruff-format", "fmt:ruff-fix-imports"] }
 "fmt:ruff-format" = "ruff format ."
 "fmt:ruff-fix-imports" = "ruff check --select I --fix ."
 lint = "ruff check ."
-typecheck = "mypy src tests"
+typecheck = "mypy src tests scripts"
 test = "pytest"
 check = { chain = ["lint", "typecheck", "test"] }
 
@@ -39,6 +81,10 @@ packages = ["src/novel_popularity"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# archive/ is a record of analyses that have already been reported, kept so that
+# what was tried and did not work is not lost with the code (see CLAUDE.md). It
+# is not maintained and not on the reproduction path, so it is not linted.
+extend-exclude = ["archive"]
 
 [tool.ruff.lint]
 select = [
@@ -61,18 +107,26 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 # fixture 引数は使われなくても副作用のために受け取ることがある
 "tests/**" = ["ARG"]
+# RUF001-003 は半角と紛らわしい全角文字の混入を止める規則である。以下は全角の
+# 句読点と日本語の本文そのものを扱うので、混入ではなく対象そのものである。
+"src/novel_popularity/aozora.py" = ["RUF001", "RUF002"]
+"src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
+"tests/test_aozora.py" = ["RUF001", "RUF002"]
+"tests/test_sentences.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 warn_unreachable = true
 
-# 型スタブを持たないライブラリを導入したら、ここに module を列挙して個別に許容する。
+# 型スタブを持たないライブラリのみ、ここに module を列挙して個別に許容する。
 # 全体を ignore_missing_imports で潰さないこと。
-# [[tool.mypy.overrides]]
-# module = ["some_lib.*"]
-# ignore_missing_imports = true
+[[tool.mypy.overrides]]
+module = ["statsmodels.*", "pywt", "datasets", "wtpsplit"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+# GPU tests download weights and need a device, so they are opt-in: `rye run test -m gpu`.
+addopts = "-ra --strict-markers -m 'not gpu'"
+markers = ["gpu: requires a CUDA device and downloads model weights"]

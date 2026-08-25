@@ -2,7 +2,9 @@
 
 Goodreads の popularity と LLM token surprisal の temporal structure の関係を分析する研究リポジトリ。
 
-**研究方針・仮説・分析設計は [docs/RESEARCH.md](docs/RESEARCH.md) を参照すること。** 本ファイルは開発規約のみを扱う。
+**結果は [docs/GUTENBERG_REPORT.md](docs/GUTENBERG_REPORT.md)、実際に測って分かったことは [docs/FINDINGS.md](docs/FINDINGS.md) を参照すること。** 本ファイルは開発規約のみを扱う。
+
+FINDINGS.md は測定を日付順に追記し、過去の記載は撤回・訂正が必要な場合を除いて書き換えない。
 
 ## 環境・ツール
 
@@ -13,31 +15,24 @@ Goodreads の popularity と LLM token surprisal の temporal structure の関�
 
 依存は `rye add` / `rye add --dev` で追加する。`pyproject.toml` を直接編集した場合は `rye sync` でロックファイルを更新し、`requirements.lock` と `requirements-dev.lock` を必ずコミットする。
 
-## コマンド
-
-```bash
-rye sync              # 依存のインストール・ロックファイル同期
-rye run fmt           # ruff format + import 整理
-rye run lint          # ruff check
-rye run typecheck     # mypy
-rye run test          # pytest
-rye run check         # lint + typecheck + test（コミット前に通す）
-```
-
-`rye run` を介さず直接実行する場合は `.venv` を有効化すること。システムの `python` / `pip` は使わない。
+コマンド一覧は [README.md](README.md) にある。`rye run` を介さず直接実行する場合は `.venv` を有効化すること。システムの `python` / `pip` は使わない。
 
 ## ディレクトリ構成
 
-```
-src/novel_popularity/   # ライブラリコード（再利用される処理はすべてここ）
-tests/                  # pytest
-docs/                   # 研究方針・設計判断の記録
-data/                   # 入力データ（git 管理外）
-outputs/                # 図表・特徴量・分析結果（git 管理外）
-notebooks/              # 探索用。確定した処理は src/ に移す
-```
+構成の一覧は [README.md](README.md) にある。以下は、そこを見ても分からない規約である。
+
+`scripts/` には現に使う分析を置き、使わなくなったものを `archive/` へ移す。
+
+`archive/` は `rye run check` の対象外である（ruff / mypy / pytest のいずれも参照しない）。
+答えの出た問いを、コードごと失わないために残してある。**新しい分析をここに書かないこと。**
+退避したものを再び使う際は `src/` と `scripts/` へ戻し、check の対象に含める。
+索引は [archive/README.md](archive/README.md)。
 
 `data/` と `outputs/` は `.gitignore` 済み。データセット本体・LLM の重み・生成した surprisal 系列はコミットしない。
+
+**この2つの実体はリポジトリ直下とは限らない。** 置き場所は `NOVEL_POPULARITY_DATA_DIR` / `NOVEL_POPULARITY_OUTPUT_DIR` で指定する。コード側は `config.py` の `data_dir()` / `output_dir()` を経由すること（パスを直書きしない）。
+
+環境変数を export していないシェルでは、この2つは既定値、すなわちリポジトリ直下を指す。**「見つからない」ときは、まず export されているかを確認する。**
 
 ## コーディング規約
 
@@ -77,4 +72,4 @@ notebooks/              # 探索用。確定した処理は src/ に移す
 実験ブランチは長寿命化させない。分析は結論が出るまで時間がかかり、その間に前処理やライブラリ側の変更と乖離するため、以下で分割する。
 
 - **再利用される処理（データ取得・前処理・特徴量計算・I/O）は、実験の結論を待たずに先に `master` へマージする。** ブランチに残すのは実験スクリプト本体だけにする。
-- **効果が見つからなかった分析もマージする。** negative result を成果として扱う方針（[docs/RESEARCH.md](docs/RESEARCH.md)）である以上、「効果が無かったので捨てる」とコードごと消え、何を試して何が出なかったかが失われる。結論は結果とともに `docs/` に残す。
+- **効果が見つからなかった分析もマージする。** negative result を成果として扱う以上、「効果が無かったので捨てる」とコードごと消え、何を試して何が出なかったかが失われる。結論は結果とともに [docs/FINDINGS.md](docs/FINDINGS.md) に残す。

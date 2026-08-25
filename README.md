@@ -4,8 +4,15 @@ Goodreads の reader popularity と、LLM が推定する token-level surprisal 
 
 中心的な問いは、人気作品には LLM が推定する contextual predictability / information content の時間的変動に、非人気作品とは異なる特徴が存在するか、である。
 
-- 研究方針・仮説・分析設計: [docs/RESEARCH.md](docs/RESEARCH.md)
-- 開発規約: [CLAUDE.md](CLAUDE.md)
+## 文書
+
+- [docs/GUTENBERG_REPORT.md](docs/GUTENBERG_REPORT.md) — 結果の報告書。用語の定義から結論まで、これ単体で完結している
+- [docs/AOZORA.md](docs/AOZORA.md) — 青空文庫でこのパイプラインを走らせる手順。何を用意し、
+  何を決める必要があり、この構成では何が測れないか。別のコレクションへ広げる場合のプロトコルは最終節にある
+- [docs/REFERENCES.md](docs/REFERENCES.md) — 先行研究と、実装が使う手法の出典
+- [docs/FINDINGS.md](docs/FINDINGS.md) — 日付順の作業ログ。**外部向けではない**（後の項が前の項を撤回している箇所がある）
+- [archive/README.md](archive/README.md) — 使わなくなった分析の索引。何を試して何が出なかったか
+- [CLAUDE.md](CLAUDE.md) — 開発規約
 
 ## セットアップ
 
@@ -15,23 +22,46 @@ Goodreads の reader popularity と、LLM が推定する token-level surprisal 
 rye sync
 ```
 
+`torch` は CUDA 12.6 ビルドに固定してある。ホストのドライバが CUDA 12.2 系で、PyPI 既定の
+CUDA 13 ビルドは初期化に失敗するため（CUDA 12.x のマイナーバージョン互換で動作する）。
+
+### 環境変数
+
+モデルの重みも中間データも大きいため、置き場所を3つの環境変数で指定できる。
+
+| 変数 | 何が入るか |
+|---|---|
+| `NOVEL_POPULARITY_DATA_DIR` | 入力データ（Goodreads のダンプ、コーパス） |
+| `NOVEL_POPULARITY_OUTPUT_DIR` | 前処理済み本文・surprisal 系列・特徴量表・結果の CSV |
+| `HF_HOME` | モデルの重み |
+
+export していないシェルでは、上の2つはリポジトリ直下の `data/` と `outputs/` を指す。
+`HF_HOME` は Hugging Face 側の既定に従う。
+
 ## コマンド
 
 ```bash
 rye run fmt         # ruff format + import 整理
 rye run lint        # ruff check
 rye run typecheck   # mypy (strict)
-rye run test        # pytest
+rye run test        # pytest（GPU テストは除外）
 rye run check       # lint + typecheck + test
+rye run test -m gpu # 実モデルを使う統合テスト
 ```
 
 ## 構成
 
 ```
-src/novel_popularity/   ライブラリコード
+src/novel_popularity/   ライブラリコード（再利用される処理はすべてここ）
+scripts/                実行可能な分析（現に使うもの）
 tests/                  pytest
-docs/                   研究方針・設計判断の記録
+docs/                   報告書・文献・作業ログ
+archive/                使わなくなったコード（rye run check の対象外）
 data/                   入力データ（git 管理外）
 outputs/                図表・特徴量・分析結果（git 管理外）
-notebooks/              探索用
+                          prose/<日付>_<前処理>/
+                          scores/<日付>_<モデル>_<窓>_<前処理>/
+                          設定ごとに別ディレクトリ。manifest.json に設定一式が入る
 ```
+
+`data/` と `outputs/` の実体は、上記の環境変数でリポジトリ外を指せる。
