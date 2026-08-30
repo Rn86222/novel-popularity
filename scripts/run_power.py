@@ -177,9 +177,9 @@ def main() -> None:
     missing = [c for c in args.controls if c not in frame.columns]
     if missing:
         # Every gain reported here is a gain *over this baseline*. A table built
-        # against length alone and one built against length, era and author
-        # standing are not the same measurement, and nothing in the numbers says
-        # which was run, so it is said here and written into the output.
+        # against length alone and one built against length and era are not the
+        # same measurement, and nothing in the numbers says which was run, so it
+        # is said here and written into the output.
         logger.warning(
             "baseline is missing %s; gains are over %s only",
             ", ".join(missing),
