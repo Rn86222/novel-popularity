@@ -27,12 +27,10 @@ Index = npt.NDArray[np.int64]
 DEFAULT_CONTROLS = (
     "n_tokens",
     "original_publication_year",
-    "log_author_ratings_count",
 )
-"""Book length, era and author standing: the metadata baseline every comparison
-is measured against. Each is correlated with popularity for reasons that have
-nothing to do with information dynamics, so a surprisal effect that disappears
-once they are included was never a surprisal effect."""
+"""Book length and era: the metadata baseline every comparison is measured
+against. Author standing is not here: an author's total ratings include those of
+the book being predicted."""
 
 DEFAULT_ALPHAS: tuple[float, ...] = (0.1, 1.0, 10.0, 100.0, 1000.0)
 """Ridge penalties searched inside each training fold. Wide and coarse: the
@@ -165,9 +163,10 @@ def compare_feature_sets(
 
     With ``within_group``, every column is centred on its group's mean first, so
     the question becomes which of *one author's* books is read more rather than
-    which books are — a harder target, since the metadata baseline loses author
-    standing at the same time. Centring leaks nothing across folds because a group
-    is never split between them. Groups with one member are dropped.
+    which books are — a harder target, since everything an author has in common
+    across their books is centred away. Centring leaks nothing across folds
+    because a group is never split between them. Groups with one member are
+    dropped.
     """
     columns = sorted({c for cols in feature_sets.values() for c in cols})
     missing = [c for c in [*columns, outcome, group_column] if c not in frame.columns]

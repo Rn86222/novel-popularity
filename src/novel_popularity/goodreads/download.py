@@ -36,8 +36,8 @@ REQUIRED_DUMPS: tuple[str, ...] = (
 
 About 2.1 GB together. The book-level dump carries the average rating and how
 many ratings stand behind it, which the reported outcomes are computed from;
-works collapses editions to one row, authors supplies the standing control,
-genres the shelf shares.
+works collapses editions to one row, authors supplies each author's total
+ratings, genres the shelf shares.
 """
 
 READER_DUMPS: tuple[str, ...] = (

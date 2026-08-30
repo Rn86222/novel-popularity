@@ -39,13 +39,13 @@ report could not bound tightly.
 
 OUTCOME_COLUMNS = (RATING_COLUMN, COUNT_COLUMN)
 
-CONTROL_COLUMNS = ("original_publication_year", "log_author_ratings_count")
-"""The controls that do not come from the text itself.
+CONTROL_COLUMNS = ("original_publication_year",)
+"""The control that does not come from the text itself.
 
-``n_tokens`` is measured during scoring and is always available; these two are
-not, and a source lacking them leaves the baseline weaker than the one the
-report was measured against. Nothing enforces their presence — ``run_power.py``
-records which controls it actually used.
+``n_tokens`` is measured during scoring and is always available; this one is not,
+and a source lacking it leaves the baseline weaker than the one the report was
+measured against. Nothing enforces its presence — ``run_power.py`` records which
+controls it actually used.
 """
 
 GROUP_COLUMN = "author_id"
