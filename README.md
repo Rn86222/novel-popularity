@@ -9,7 +9,7 @@ Goodreads の reader popularity と、LLM が推定する token-level surprisal 
 - [docs/GUTENBERG_REPORT.md](docs/GUTENBERG_REPORT.md) — 結果の報告書。用語の定義から結論まで、これ単体で完結している
 - [docs/AOZORA.md](docs/AOZORA.md) — 青空文庫でこのパイプラインを走らせる手順。何を用意し、
   何を決める必要があり、この構成では何が測れないか。別のコレクションへ広げる場合のプロトコルは最終節にある
-- [docs/GECO_LONG_CONTEXT.md](docs/GECO_LONG_CONTEXT.md) — 読者が本の遠くの文脈を予期に使うかを、視線計測で検証する計画（未実施）
+- [docs/GECO_LONG_CONTEXT.md](docs/GECO_LONG_CONTEXT.md) — 読者が本の遠くの文脈を使って次の語を予測しているかを、視線計測で検証する計画（未実施）
 - [docs/REFERENCES.md](docs/REFERENCES.md) — 先行研究と、実装が使う手法の出典
 - [docs/FINDINGS.md](docs/FINDINGS.md) — 日付順の作業ログ。**外部向けではない**（後の項が前の項を撤回している箇所がある）
 - [archive/README.md](archive/README.md) — 使わなくなった分析の索引。何を試して何が出なかったか
