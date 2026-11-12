@@ -1,6 +1,6 @@
 # 読者は本の遠くの文脈を使って次の語を予測しているか — GECO での検証計画
 
-2026-10-31 起草。**未実施。** 計算はまだ一度も走らせていない。
+2026-10-31 起草。2026-11-12 実施。
 
 ## 問い
 
@@ -144,4 +144,12 @@ surprisal を計算する前である。本文の出典（材料の表から読�
 
 ## 再現
 
-未実施。surprisal の計算に GPU を使う（1冊、2条件）。
+2026-11-12 に実施。結果は [FINDINGS.md](FINDINGS.md) の同日の項。
+
+```bash
+rye run python scripts/run_geco.py --fetch          # 取得と変換（CPU、数分）
+rye run python scripts/run_geco.py --check          # トークンと語の対応の確認（CPU）
+CUDA_VISIBLE_DEVICES=0 rye run python scripts/run_geco.py --score short   # GPU、約1分
+CUDA_VISIBLE_DEVICES=0 rye run python scripts/run_geco.py --score long    # GPU、約1分半
+rye run python scripts/run_geco.py --analyse        # CPU、約40分（検出限界の測定が大半）
+```
