@@ -51,6 +51,8 @@ dill==0.4.1
     # via multiprocess
 docopt==0.6.2
     # via mosestokenizer
+et-xmlfile==2.0.0
+    # via openpyxl
 filelock==3.32.3
     # via datasets
     # via huggingface-hub
@@ -177,6 +179,8 @@ nvidia-nvtx-cu12==12.6.77
     # via cuda-toolkit
 openfile==0.0.7
     # via mosestokenizer
+openpyxl==3.1.5
+    # via novel-popularity
 optype==0.18.0
     # via scipy-stubs
 packaging==26.3
