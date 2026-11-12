@@ -12,11 +12,13 @@ import pandas as pd
 import pytest
 
 from novel_popularity.geco import (
+    READING_COLUMNS,
     analysis_table,
     build_text,
     first_token,
     load_subtlex,
     normalise,
+    parse_reading,
     presented_words,
     reader_means,
     repetition,
@@ -203,3 +205,12 @@ class TestAnalysisTable:
     def test_blocks_keep_screens_together_in_order(self) -> None:
         table = self._table(["a", "b", "c", "d"], ["s", "s", "t", "t"], [100, 101, 102, 103])
         assert list(table["block"]) == [0, 0, 1, 1]
+
+
+def test_words_that_look_like_missing_values_survive_parsing(tmp_path: Path) -> None:
+    path = tmp_path / "reading.xlsx"
+    row = {column: "1" for column in READING_COLUMNS}
+    rows = [{**row, "WORD": word, "WORD_GAZE_DURATION": "."} for word in ("null", "NA", "None")]
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame(rows).to_excel(writer, sheet_name="DATA", index=False)
+    assert list(parse_reading(path)["WORD"]) == ["null", "NA", "None"]

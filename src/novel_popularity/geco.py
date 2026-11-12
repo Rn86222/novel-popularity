@@ -83,9 +83,21 @@ def prepare_reading(*, force: bool = False) -> Path:
         return destination
     source = geco_dir() / "raw" / READING_FILE
     logger.info("parsing %s", source)
-    frame = pd.read_excel(source, sheet_name="DATA", usecols=list(READING_COLUMNS), dtype=str)
+    frame = parse_reading(source)
     frame.to_parquet(destination)
     return destination
+
+
+def parse_reading(source: Path) -> pd.DataFrame:
+    """Every cell as text. Default NA parsing would turn the word "null" into a missing value."""
+    return pd.read_excel(
+        source,
+        sheet_name="DATA",
+        usecols=list(READING_COLUMNS),
+        dtype=str,
+        keep_default_na=False,
+        na_values=[],
+    )
 
 
 def load_reading(path: Path | None = None) -> pd.DataFrame:
@@ -101,7 +113,7 @@ def load_reading(path: Path | None = None) -> pd.DataFrame:
         "WORD_TOTAL_READING_TIME",
     ]
     for column in numeric:
-        frame[column] = pd.to_numeric(frame[column].replace(".", np.nan))
+        frame[column] = pd.to_numeric(frame[column].replace({".": np.nan, "": np.nan}))
     return frame
 
 
