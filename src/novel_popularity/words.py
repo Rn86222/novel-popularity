@@ -5,7 +5,7 @@ Design and choices: docs/STYLE_PREDICTABILITY.md.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -112,7 +112,8 @@ class Lexicon:
     total: int
 
     @classmethod
-    def from_books(cls, keys: Sequence[Keys]) -> Lexicon:
+    def from_books(cls, keys: Iterable[Keys]) -> Lexicon:
+        """Counts each book's words as it arrives, so a generator keeps memory flat."""
         tallies = [
             pd.Series(c, index=u) for u, c in (np.unique(k, return_counts=True) for k in keys)
         ]

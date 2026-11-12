@@ -12,9 +12,11 @@ from __future__ import annotations
 import argparse
 import logging
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import statsmodels.formula.api as smf
 from transformers import AutoTokenizer
@@ -95,20 +97,19 @@ def measure(run: Run) -> None:
     table = token_table()
     paths = sorted((scores_dir() / "surprisal").glob("*.npz"))
     print(f"{len(paths)} books", flush=True)
-    documents = {int(p.stem): ScoredDocument.load(p) for p in paths}
-    lexicons = {
-        fold: Lexicon.from_books(
-            [
-                split_words(d.token_ids.astype(np.int64), table, fold_case=fold).keys
-                for d in documents.values()
-            ]
-        )
-        for fold in (False, True)
-    }
+
+    def keys(fold: bool) -> Iterator[npt.NDArray[np.uint64]]:
+        for path in paths:
+            ids = ScoredDocument.load(path).token_ids.astype(np.int64)
+            yield split_words(ids, table, fold_case=fold).keys
+
+    lexicons = {fold: Lexicon.from_books(keys(fold)) for fold in (False, True)}
     print(f"[{time.time() - started:.0f}s] lexicons built", flush=True)
     known = set(load_subtlex().index)
     rows = []
-    for i, (book, document) in enumerate(documents.items()):
+    for i, path in enumerate(paths):
+        document = ScoredDocument.load(path)
+        book = int(path.stem)
         ids = document.token_ids.astype(np.int64)
         surprisal = document.surprisal.astype(np.float64)
         row: dict[str, float | int] = {
