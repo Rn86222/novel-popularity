@@ -161,3 +161,48 @@ class TestWithinGroupPrediction:
             within_group=True,
         )
         assert report.iloc[0]["n_books"] == len(frame)
+
+
+class TestFoldColumn:
+    """Folds by one column, interval by another: GECO keeps neighbouring screens of
+    text in one fold but resamples single screens."""
+
+    @staticmethod
+    def _frame() -> pd.DataFrame:
+        rng = np.random.default_rng(0)
+        n = 400
+        x = rng.standard_normal(n)
+        return pd.DataFrame(
+            {
+                "x": x,
+                "y": x + rng.standard_normal(n),
+                "trial": np.arange(n) // 4,
+                "block": np.arange(n) // 40,
+            }
+        )
+
+    def test_a_real_predictor_is_detected(self) -> None:
+        report = compare_feature_sets(
+            self._frame().assign(none=0.0),
+            {"base": ["none"], "x": ["none", "x"]},
+            outcome="y",
+            group_column="trial",
+            fold_column="block",
+            n_folds=10,
+            baseline="base",
+            n_bootstrap=200,
+        ).set_index("feature_set")
+        assert report["gain_ci_low"].to_dict()["x"] > 0.3
+
+    def test_a_group_split_across_fold_values_is_refused(self) -> None:
+        frame = self._frame().assign(block=np.arange(400) % 10)
+        with pytest.raises(ValueError, match="spans several values"):
+            compare_feature_sets(
+                frame,
+                {"base": ["x"]},
+                outcome="y",
+                group_column="trial",
+                fold_column="block",
+                n_folds=10,
+                baseline="base",
+            )
