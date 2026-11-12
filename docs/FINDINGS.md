@@ -1934,3 +1934,30 @@ The Scarlet Letter は 0。割合の上位は童謡集・昔話集（The Real Mo
 こと）による surprisal の低下は、この方法では測れない。
 
 **反映先**: なし（集計は使い捨てスクリプト）。
+
+---
+
+## 2026-11-12 surprisal を単語の珍しさと文脈による予想しやすさに分けると、後者は文体の型どおりさを捉える
+
+**測ったこと**: 本番の run（3,541冊）の surprisal を語単位に足し合わせ、語ごとに「単語の珍しさ」u = −log（コーパス全体での
+語の相対頻度）と「文脈による予想しやすさ」g = u − s を求めた。直前 4,096 トークン以内に同じ語が出ている語は除いた
+（対象は全語の 22.7%）。本ごとの平均を U、G とする。評価は使っていない。定義は [STYLE_PREDICTABILITY.md](STYLE_PREDICTABILITY.md)。
+
+```
+           平均     標準偏差
+U         10.959    0.296
+G          5.063    0.380
+G の折半信頼性（1,024 トークンごとに交互に分割、本の間の相関）  0.975
+G の分散のうち、可読性の指標・会話文の割合・出版年・ジャンル・U で説明される割合  0.21
+```
+
+G が最も低い本: Stein『Geography and Plays』、James『The Finer Grain』『The Ivory Tower』『The Jolly Corner』、
+Richardson『Pilgrimage』、方言の本（『Yellowplush』『Mr. Dooley』）。Stein の U は全体の平均とほぼ同じ。
+G が最も高い本: 子ども向けの再話、昔話集、ダイムノベル（Frank Reade、Tom Swift）。英語以外の文章が多い本
+（『Le Petit Chose』）は U と G がともに極端に高い。児童書（LCSH の Juvenile または主ジャンルが children / young-adult、
+729冊）の G の平均は 5.34、それ以外は 4.99。
+
+トークン単位で同じ分解をすると、長い語の2つ目以降の断片が文脈から機械的に予想されるため、G は語の長さに引っ張られる
+（語の長さとの順位相関はトークン単位 +0.12、語単位 −0.01）。
+
+**反映先**: [STYLE_PREDICTABILITY.md](STYLE_PREDICTABILITY.md)。集計は使い捨てスクリプトで、ライブラリには入れていない。
