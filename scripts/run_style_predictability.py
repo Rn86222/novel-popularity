@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -148,6 +149,8 @@ def load_frame(run: Run) -> pd.DataFrame:
     juvenile = frame["subjects"].fillna("").str.contains("Juvenile", case=False)
     frame["juvenile"] = (juvenile | frame["genre"].isin(["children", "young-adult"])).astype(float)
     genres = pd.get_dummies(frame["genre"], prefix="genre", drop_first=True, dtype=float)
+    # Formula terms must be identifiers; Goodreads genre names hold commas and spaces.
+    genres.columns = [re.sub(r"\W+", "_", c) for c in genres.columns]
     return pd.concat([frame, genres], axis=1)
 
 
