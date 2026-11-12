@@ -11,7 +11,7 @@ Goodreads の reader popularity と、LLM が推定する token-level surprisal 
   何を決める必要があり、この構成では何が測れないか。別のコレクションへ広げる場合のプロトコルは最終節にある
 - [docs/GECO_LONG_CONTEXT.md](docs/GECO_LONG_CONTEXT.md) — 読者が本の遠くの文脈を使って次の語を予測しているかを、視線計測で検証する計画（2026-11-12 実施。結果は FINDINGS.md）
 - [docs/EXPECTATION_VIOLATION.md](docs/EXPECTATION_VIOLATION.md) — 確信を裏切る展開が小説を面白くするかを、続きを書かせて測る計画（保留。必要なデータが無い）
-- [docs/PLOT_CONNECTEDNESS.md](docs/PLOT_CONNECTEDNESS.md) — 出来事が遠くまでつながった小説ほど評価が高いかを、区間の要約で測る計画（未実施）
+- [docs/PLOT_CONNECTEDNESS.md](docs/PLOT_CONNECTEDNESS.md) — 出来事が遠くまでつながった小説ほど評価が高いかを、区間の要約で測る計画（保留。測度が語の再出現と区別できない）
 - [docs/REFERENCES.md](docs/REFERENCES.md) — 先行研究と、実装が使う手法の出典
 - [docs/FINDINGS.md](docs/FINDINGS.md) — 日付順の作業ログ。**外部向けではない**（後の項が前の項を撤回している箇所がある）
 - [archive/README.md](archive/README.md) — 使わなくなった分析の索引。何を試して何が出なかったか
