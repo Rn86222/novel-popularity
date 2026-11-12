@@ -82,6 +82,11 @@ class TestTokenAlignment:
         offsets = [(0, 2), (2, 5), (5, 6), (6, 8)]  # "ab", " cd", "\n", "ef"
         assert list(token_words(offsets, text)) == [0, 1, 2, 2]
 
+    def test_punctuation_merged_with_a_newline_stays_with_the_word_it_ends(self) -> None:
+        text = build_text(["end.", "Next"], ["t", "u"])  # "end.\nNext"
+        offsets = [(0, 3), (3, 5), (5, 9)]  # "end", ".\n", "Next"
+        assert list(token_words(offsets, text)) == [0, 0, 1]
+
     def test_a_word_split_into_tokens_sums_them(self) -> None:
         values = np.array([1.0, 2.0, 0.5, 4.0])
         assert list(sum_by_word(np.array([0, 1, 1, 2]), values, 3)) == [1.0, 2.5, 4.0]

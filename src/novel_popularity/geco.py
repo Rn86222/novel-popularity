@@ -167,8 +167,9 @@ def build_text(words: Sequence[str], trials: Sequence[str]) -> Text:
 def token_words(offsets: Sequence[tuple[int, int]], text: Text) -> IntArray:
     """Index of the word each token belongs to.
 
-    A token goes to the word holding its last character; whitespace belongs to the
-    word that follows it, since BPE attaches the leading space to the next token.
+    A token goes to the word holding its first non-space character, so a screen's
+    final ".\n" stays with the word it ends. A token of whitespace only goes to the
+    word that follows it.
     """
     owner = np.empty(len(text.text), dtype=np.int64)
     next_word = 0
@@ -176,7 +177,13 @@ def token_words(offsets: Sequence[tuple[int, int]], text: Text) -> IntArray:
         while next_word < len(text.ends) and text.ends[next_word] <= position:
             next_word += 1
         owner[position] = min(next_word, len(text.ends) - 1)
-    return np.array([owner[end - 1] for _, end in offsets], dtype=np.int64)
+
+    def anchor(start: int, end: int) -> int:
+        span = text.text[start:end]
+        stripped = len(span) - len(span.lstrip())
+        return start + stripped if stripped < len(span) else end - 1
+
+    return np.array([owner[anchor(start, end)] for start, end in offsets], dtype=np.int64)
 
 
 def sum_by_word(token_word: IntArray, values: FloatArray, n_words: int) -> FloatArray:
