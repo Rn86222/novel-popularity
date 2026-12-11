@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-from aozora_catalogue import AUTHOR_NAME, build, make_text, row
 
 from novel_popularity.corpus.aozora import (
     AozoraCorpus,
@@ -12,6 +11,7 @@ from novel_popularity.corpus.aozora import (
     sentence_ends,
     strip_markup,
 )
+from tests.corpus.aozora_catalogue import AUTHOR_NAME, build, make_text, row
 
 
 class TestStripMarkup:

@@ -5,7 +5,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from scoring_metadata import make_metadata
 
 from novel_popularity.config import Run
 from novel_popularity.corpus import Prose
@@ -16,6 +15,7 @@ from novel_popularity.pipeline import (
     prepare_prose,
 )
 from novel_popularity.surprisal import ScoredDocument, ScoringMetadata
+from tests.surprisal.scoring_metadata import make_metadata
 
 
 class FakeScorer:

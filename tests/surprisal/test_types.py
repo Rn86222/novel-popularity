@@ -1,9 +1,9 @@
 from pathlib import Path
 
 import numpy as np
-from scoring_metadata import make_metadata
 
 from novel_popularity.surprisal import ScoredDocument
+from tests.surprisal.scoring_metadata import make_metadata
 
 
 def make_document(n: int = 5) -> ScoredDocument:

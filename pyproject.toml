@@ -102,11 +102,11 @@ select = [
 # 句読点と日本語の本文そのものを扱うので、混入ではなく対象そのものである。
 "src/novel_popularity/corpus/aozora.py" = ["RUF001", "RUF002"]
 "src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
-"tests/test_aozora.py" = ["RUF001", "RUF002"]
-"tests/test_popularity_aozora.py" = ["RUF001", "RUF002"]
-"tests/aozora_catalogue.py" = ["RUF001", "RUF002"]
+"tests/corpus/test_aozora.py" = ["RUF001", "RUF002"]
+"tests/popularity/test_aozora.py" = ["RUF001", "RUF002"]
+"tests/corpus/aozora_catalogue.py" = ["RUF001", "RUF002"]
 "src/novel_popularity/popularity/aozora.py" = ["RUF001", "RUF002"]
-"tests/test_sentences.py" = ["RUF001"]
+"tests/corpus/test_sentences.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"

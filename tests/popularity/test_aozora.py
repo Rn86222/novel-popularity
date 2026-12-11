@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pandas as pd
-from aozora_catalogue import build, row
 
 from novel_popularity.popularity.aozora import first_published_year, load_ranking
+from tests.corpus.aozora_catalogue import build, row
 
 
 def catalogue(tmp_path: Path, extra: list[dict[str, object]] | None = None) -> Path:
