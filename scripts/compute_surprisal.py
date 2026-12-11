@@ -1,7 +1,7 @@
 """Draw a corpus, preprocess it, and compute surprisal; see docs/PIPELINE.md.
 
-    rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --prose-only
-    rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id>
+rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --prose-only
+rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id>
 """
 
 from __future__ import annotations

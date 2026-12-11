@@ -34,7 +34,7 @@ Hugging Face の `sedthh/gutenberg_english` をリビジョン固定で使う。
 | ファイル | 中身 |
 |---|---|
 | `cards(青空文庫テキストデータ).zip` | 本文の一括配布。17,156ファイル、Shift_JIS |
-| `merged_combined_2022_title.csv` | 目録 `list_person_all_extended`（2022年通年アクセスランキングが結合されているが、使っていない） |
+| `merged_combined_2022_title.csv` | 目録 `list_person_all_extended`。2022年通年アクセスランキングが結合されており、`aozora_ranking.py` が読む |
 
 NDC の3桁目が3（`x13`、小説・物語）で、20,000文字以上の作品から一様に抽出する。該当は 15,951作品中 1,122作品である。20,000文字という下限は、削除した特徴量が要したトークン数から逆算したもので、今は根拠がない。
 

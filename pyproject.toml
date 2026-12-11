@@ -103,6 +103,9 @@ select = [
 "src/novel_popularity/corpus/aozora.py" = ["RUF001", "RUF002"]
 "src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
 "tests/test_aozora.py" = ["RUF001", "RUF002"]
+"tests/test_aozora_ranking.py" = ["RUF001", "RUF002"]
+"tests/aozora_catalogue.py" = ["RUF001", "RUF002"]
+"src/novel_popularity/aozora_ranking.py" = ["RUF001", "RUF002"]
 "tests/test_sentences.py" = ["RUF001"]
 
 [tool.mypy]

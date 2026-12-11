@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_NAME: Final = "cards(青空文庫テキストデータ).zip"
 CATALOGUE_NAME: Final = "merged_combined_2022_title.csv"
-"""The catalogue ``list_person_all_extended``, with the 2022 access ranking joined (unused)."""
+"""The catalogue ``list_person_all_extended``, with the 2022 access ranking joined."""
 
 MIN_CHARS: Final = 20_000
 """Works shorter than this are not drawn. Not yet justified; see docs/PIPELINE.md."""
