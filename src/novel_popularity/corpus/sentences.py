@@ -9,8 +9,7 @@ while a wrap lands anywhere.
 Punctuation cannot stand in for the model — the period in
 ``of Mrs.\r\n\r\nBennet perhaps`` is not a sentence end — and sentence-final is
 necessary rather than sufficient, since a wrap can fall just after one. What that
-costs, against what the blank-line rule it replaced cost, is in
-docs/FINDINGS.md.
+costs is in docs/PIPELINE.md.
 """
 
 from __future__ import annotations

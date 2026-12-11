@@ -4,7 +4,7 @@ From a packaged Hugging Face dataset rather than gutenberg.org: crawling a
 volunteer-run server for thousands of books risks a block that would fall on
 everyone sharing this machine, and a snapshot pinned to a commit is a corpus
 someone else can obtain byte-for-byte instead of whatever the site served that
-day. What this corpus is not representative of is in docs/GUTENBERG_REPORT.md.
+day.
 """
 
 from __future__ import annotations

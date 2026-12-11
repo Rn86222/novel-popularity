@@ -1,11 +1,9 @@
-"""Fetch the Goodreads Book Graph dumps the pipeline reads.
+"""Fetch the Goodreads Book Graph dumps.
 
     rye run python scripts/fetch_goodreads.py
 
-Nothing else in this repository does this, and the first stage of
-``run_pilot.py`` fails without it: ``build_and_cache`` parses the dumps from
-``data/goodreads/`` and does not fetch them. This is the step that was missing
-from the reproduction path.
+``build_and_cache`` parses the dumps from ``data/goodreads/`` and does not fetch
+them; this does.
 
 Transfers resume, so an interrupted run can be repeated.
 

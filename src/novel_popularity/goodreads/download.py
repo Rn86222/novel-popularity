@@ -45,12 +45,7 @@ READER_DUMPS: tuple[str, ...] = (
 )
 """Individual ratings and review text: about 9.3 GB, read by nothing here.
 
-They were fetched to measure the spread of ratings *within* a book, which the
-book-level average discards and which is several times the spread of book
-means. That figure is now estimated by moments from the book-level dump
-instead (:mod:`novel_popularity.shrinkage`), so these are off the reproduction
-path. They stay listed because a reader-level analysis needs them, and because
-the exploratory work recorded in docs/FINDINGS.md used them.
+Listed because a reader-level analysis needs them; nothing here requires them.
 """
 
 DUMPS: tuple[str, ...] = REQUIRED_DUMPS + READER_DUMPS

@@ -263,8 +263,7 @@ def _report_retention(starved: list[float], empty: int, written: int, label: str
             "text to score. A rule that keeps no prose from an entire corpus is not "
             "selecting against those books; it does not fit them. The usual cause is "
             "a writing system whose words the rule cannot count, which leaves every "
-            "paragraph looking like a heading — see MIN_UNIT_CHARS and "
-            "docs/AOZORA.md"
+            "paragraph looking like a heading — see MIN_UNIT_CHARS"
         )
 
 
