@@ -56,7 +56,7 @@ src/novel_popularity/
   corpus/       コーパス（Gutenberg、青空文庫）の抽出と前処理
   surprisal/    言語モデルによる surprisal の計算
   goodreads/    Goodreads のダンプの取得・読み込み・Gutenberg との照合
-  pipeline.py   抽出 → 前処理 → 採点の各段と、その出力の置き場所
+  pipeline.py   抽出 → 前処理 → surprisal の計算の各段と、その出力の置き場所
   config.py     データと出力の置き場所、実行ごとの設定の記録
   download.py   再開できるダウンロード
 scripts/        実行するもの
