@@ -4,4 +4,4 @@
 
 効果が見つからなかった測定もここに残す。何を試して何が出なかったかは、出たことと同じだけ設計判断の根拠になる。
 
-2026年12月までの記録（Gutenberg × Goodreads の特徴量による分析、GECO、文体の予測しやすさ）は、タグ `v0-gutenberg-report` の同名ファイルにある。そのうち surprisal の計算方法に関わるものは [PIPELINE.md](PIPELINE.md) にまとめた。
+これより前の記録（特徴量による人気の予測、GECO、文体の分析など）は、タグ `v0-gutenberg-report` の同名ファイルにある。そのうち surprisal の計算方法に関わるものは [PIPELINE.md](PIPELINE.md) にまとめた。
