@@ -100,7 +100,7 @@ select = [
 "tests/**" = ["ARG"]
 # RUF001-003 は半角と紛らわしい全角文字の混入を止める規則である。以下は全角の
 # 句読点と日本語の本文そのものを扱うので、混入ではなく対象そのものである。
-"src/novel_popularity/aozora.py" = ["RUF001", "RUF002"]
+"src/novel_popularity/corpus/aozora.py" = ["RUF001", "RUF002"]
 "src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
 "tests/test_aozora.py" = ["RUF001", "RUF002"]
 "tests/test_sentences.py" = ["RUF001"]

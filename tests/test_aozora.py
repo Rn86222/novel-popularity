@@ -1,29 +1,25 @@
-"""青空文庫 as a substitute corpus and outcome, on a synthetic archive.
+"""青空文庫 as a corpus, on a synthetic archive.
 
 The real archive is 264 MB and lives outside the repository, so everything here
-runs against a few files built in a temporary directory. What is checked is the
-shape the pipeline requires: a reproducible draw, the columns the analysis reads,
-and the join happening on the id the pipeline actually hands over.
+runs against a few files built in a temporary directory.
 """
 
-import logging
 import zipfile
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from novel_popularity.aozora import (
+from novel_popularity.corpus.aozora import (
     AozoraCorpus,
     AozoraLines,
-    AozoraRanking,
-    first_published_year,
     gaiji_counts,
     sentence_ends,
     strip_markup,
 )
 
 RULE = "-" * 55
+AUTHOR_NAME = "夏目漱石"
 BODY = "　吾輩《わがはい》は猫である。名前はまだ無い。\n一\n　どこで生れたか頓と見当がつかぬ。\n"
 
 
@@ -39,8 +35,8 @@ def row(
         "作品ID": text_id,
         "分類番号": ndc,
         "作品名": f"作品{text_id}",
-        "姓": "夏目",
-        "名": "漱石",
+        "姓": "夏目" if role == "著者" else "訳者",
+        "名": "漱石" if role == "著者" else "某",
         "人物ID": person,
         "役割フラグ": role,
         "初出": "「中央公論」1920（大正9）年4月",
@@ -149,17 +145,6 @@ class TestAozoraLines:
         assert AozoraLines().settings["min_unit_chars"] == AozoraLines().min_unit_chars
 
 
-class TestFirstPublishedYear:
-    def test_the_gregorian_year_is_taken(self) -> None:
-        assert first_published_year("「中央公論」1920（大正9）年4月") == 1920.0
-
-    def test_a_field_without_a_year_is_missing(self) -> None:
-        assert pd.isna(first_published_year("「赤い鳥」"))
-
-    def test_a_missing_field_is_missing(self) -> None:
-        assert pd.isna(first_published_year(float("nan")))
-
-
 class TestCorpus:
     def works(self) -> dict[int, tuple[int, str]]:
         return {
@@ -241,79 +226,15 @@ class TestFictionFilter:
         assert len(corpus.sample(5, seed=1)) == 1
 
 
-class TestRanking:
-    def ranking(self, tmp_path: Path) -> AozoraRanking:
-        build(
-            tmp_path / "aozora",
-            {10: (5, "　長い話。"), 11: (5, "　別の話。"), 12: (7, "　三つ目。")},
-            {10: 5000.0, 12: 1800.0},
-        )
-        return AozoraRanking(root=tmp_path / "aozora")
-
-    def candidates(self) -> pd.DataFrame:
-        return pd.DataFrame({"gutenberg_id": [10, 11, 12], "title": ["a", "b", "c"]})
-
-    def test_only_ranked_works_survive(self, tmp_path: Path) -> None:
-        matched = self.ranking(tmp_path).attach(self.candidates())
-        assert sorted(matched["gutenberg_id"]) == [10, 12]
-
-    def test_the_columns_the_analysis_reads_are_there(self, tmp_path: Path) -> None:
-        matched = self.ranking(tmp_path).attach(self.candidates())
-        for column in (
-            "ratings_count",
-            "log_ratings_count",
-            "author_id",
-            "original_publication_year",
-            "collection_year",
-        ):
-            assert column in matched.columns
-
-    def test_the_original_columns_survive_the_join(self, tmp_path: Path) -> None:
-        assert "title" in self.ranking(tmp_path).attach(self.candidates()).columns
-
-    def test_rows_are_never_added(self, tmp_path: Path) -> None:
-        candidates = self.candidates()
-        assert len(self.ranking(tmp_path).attach(candidates)) <= len(candidates)
-
-    def test_the_id_the_pipeline_renames_to_is_what_is_joined(self, tmp_path: Path) -> None:
-        # build_corpus renames text_id to gutenberg_id before calling attach, so a
-        # join on text_id would match nothing.
-        matched = self.ranking(tmp_path).attach(self.candidates())
-        assert "text_id" not in matched.columns
-        assert len(matched) == 2
-
-    def test_a_draw_that_still_calls_it_text_id_also_joins(self, tmp_path: Path) -> None:
-        candidates = self.candidates().rename(columns={"gutenberg_id": "text_id"})
-        assert len(self.ranking(tmp_path).attach(candidates)) == 2
-
-    def test_candidates_with_no_id_column_raise(self, tmp_path: Path) -> None:
-        with pytest.raises(KeyError, match="gutenberg_id"):
-            self.ranking(tmp_path).attach(pd.DataFrame({"title": ["a"]}))
-
-    def test_the_label_names_the_year(self, tmp_path: Path) -> None:
-        assert self.ranking(tmp_path).label.startswith("aozora-ranking-2022@")
-
-    def test_author_id_is_the_author_even_when_the_translator_carries_the_ranking(
+class TestCatalogue:
+    def test_the_author_is_drawn_even_when_a_translator_carries_the_ranking(
         self, tmp_path: Path
     ) -> None:
         build(
             tmp_path / "aozora",
-            {10: (5, "　長い話。")},
+            {10: (5, "　長い話。" + "あ" * 300 + "。\n")},
             {},
             extra=[row(10, 99, "翻訳者", 5000.0)],
         )
-        matched = AozoraRanking(root=tmp_path / "aozora").attach(
-            pd.DataFrame({"gutenberg_id": [10]})
-        )
-        assert matched["author_id"].tolist() == [5]
-
-    def test_a_work_with_no_author_row_falls_back_to_the_contributor(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        build(tmp_path / "aozora", {}, {}, extra=[row(10, 99, "翻訳者", 5000.0)])
-        with caplog.at_level(logging.WARNING):
-            matched = AozoraRanking(root=tmp_path / "aozora").attach(
-                pd.DataFrame({"gutenberg_id": [10]})
-            )
-        assert matched["author_id"].tolist() == [99]
-        assert "no row with role" in caplog.text
+        drawn = AozoraCorpus(root=tmp_path / "aozora", min_chars=100).sample(1, seed=1)
+        assert drawn["author"].tolist() == [AUTHOR_NAME]

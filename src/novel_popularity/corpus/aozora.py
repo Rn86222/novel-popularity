@@ -1,8 +1,4 @@
-"""青空文庫 as a second corpus, and its access ranking as a second outcome.
-
-Only the top 500 works per format have an access figure, so the outcome exists
-for 600 of 15,951 works and :meth:`AozoraRanking.attach` drops the rest.
-"""
+"""青空文庫 as a second corpus."""
 
 from __future__ import annotations
 
@@ -18,9 +14,10 @@ from typing import Final
 import numpy as np
 import pandas as pd
 
-from .config import data_dir
-from .corpus.sentences import MIN_UNIT_WORDS, Prose, is_prose
-from .corpus.units import MIN_UNIT_CHARS
+from novel_popularity.config import data_dir
+
+from .sentences import MIN_UNIT_WORDS, Prose, is_prose
+from .units import MIN_UNIT_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +26,8 @@ CATALOGUE_NAME: Final = "merged_combined_2022_title.csv"
 """``list_person_all_extended`` joined with the 2022 annual access ranking."""
 
 MIN_CHARS: Final = 20_000
-"""Works shorter than this are not drawn.
-
-``LEADING_TRIM + MIN_TOKENS`` plus the first token is 14,337, and the Qwen3
-tokenizer takes 0.694 tokens per character of this collection's prose (median
-over the ranked works), which puts the requirement at 20,663 characters. Set just
-under it so the pipeline's token threshold makes the final decision. Keeps 1,817
-of 15,279 works: 青空文庫 is short-work heavy.
-"""
+"""Works shorter than this are not drawn. Derived from the token floor of the
+removed features (v0-gutenberg-report); to be re-decided with the analysis."""
 
 _RUBY: Final = re.compile(r"《[^》]*》")
 _ANNOTATION: Final = re.compile(r"(?<!※)［＃[^［］]*］")
@@ -62,8 +53,6 @@ character 263 in the median file and 461 at the 99th percentile."""
 _MEMBER: Final = re.compile(r"cards/\d{6}/files/(\d+)_[^/]*/[^/]+\.txt$")
 """``cards/<person id>/files/<work id>_<edition>/<the same>.txt``."""
 
-_YEAR: Final = re.compile(r"(1[5-9]\d{2}|20\d{2})")
-
 FICTION_NDC: Final = re.compile(r"\bK?9\d3\b")
 """NDC for 小説・物語 in any literature: 913 Japanese, 933 English, 953 French and
 so on, ``K`` for the children's collection. The third digit is the form, so 911
@@ -77,9 +66,6 @@ AUTHOR_ROLE: Final = "著者"
 AUTHOR_ID_COLUMN: Final = "著者ID"
 """Added by :func:`_catalogue`."""
 CLASS_COLUMN: Final = "分類番号"
-COUNT_COLUMN: Final = "アクセス数"
-FIRST_PUBLISHED_COLUMN: Final = "初出"
-RELEASED_COLUMN: Final = "公開日"
 
 
 def strip_markup(raw: str) -> str:
@@ -113,18 +99,6 @@ def gaiji_counts(text: str) -> int:
 
 
 _GAIJI: Final = re.compile(r"※［＃[^］]*］")
-
-
-def first_published_year(value: object) -> float:
-    """The Gregorian year out of a 初出 field, as ``「中央公論」1920（大正9）年4月``.
-
-    NaN rather than a guess when there is none: the release date is a different
-    quantity.
-    """
-    if not isinstance(value, str):
-        return float("nan")
-    match = _YEAR.search(value)
-    return float(match.group(1)) if match else float("nan")
 
 
 def sentence_ends(text: str) -> tuple[int, ...]:
@@ -173,17 +147,15 @@ def _lengths(archive: Path, stamp: tuple[int, int]) -> dict[int, int]:
 
 @lru_cache(maxsize=4)
 def _catalogue(path: Path, stamp: tuple[int, int]) -> pd.DataFrame:
-    """One row per work, keeping the row that carries the ranking.
+    """One row per work, the author's row where there is one.
 
-    A work with a translator has a row per contributor and only one holds the
-    access figure; dropping duplicates unsorted loses the outcome for 33. Which
-    contributor survives is decided by the ranking rather than by role, so the
-    author is resolved separately into :data:`AUTHOR_ID_COLUMN`.
+    A work with a translator has a row per contributor; the name drawn with the
+    work has to be the author's.
     """
     del stamp
     frame = pd.read_csv(path, encoding="utf-8-sig", low_memory=False)
     authors = frame[frame[ROLE_COLUMN] == AUTHOR_ROLE].drop_duplicates(ID_COLUMN)
-    frame = frame.sort_values(COUNT_COLUMN, na_position="last")
+    frame = frame.sort_values(ROLE_COLUMN, key=lambda role: role != AUTHOR_ROLE, kind="stable")
     frame = frame.drop_duplicates(ID_COLUMN, keep="first").reset_index(drop=True)
     frame[AUTHOR_ID_COLUMN] = frame[ID_COLUMN].map(
         dict(zip(authors[ID_COLUMN], authors[PERSON_COLUMN], strict=True))
@@ -229,7 +201,7 @@ class AozoraCorpus:
         return f"aozora@{_digest(self.catalogue, self.archive)}"
 
     def eligible(self) -> pd.DataFrame:
-        """Works long enough to measure, and narrative fiction unless told otherwise."""
+        """Works at least ``min_chars`` long, and narrative fiction unless told otherwise."""
         frame = _catalogue(self.catalogue, _stamp(self.catalogue)).copy()
         if self.fiction_only:
             fiction = frame[CLASS_COLUMN].fillna("").str.contains(FICTION_NDC)
@@ -241,7 +213,7 @@ class AozoraCorpus:
         return frame
 
     def sample(self, n: int, *, seed: int) -> pd.DataFrame:
-        """Draw ``n`` works uniformly from :meth:`eligible`, never by the ranking."""
+        """Draw ``n`` works uniformly from :meth:`eligible`."""
         frame = self.eligible()
         rng = np.random.default_rng(seed)
         chosen = rng.choice(len(frame), size=min(n, len(frame)), replace=False)
@@ -310,85 +282,3 @@ class AozoraLines:
                 kept.append(unit)
         text = "\n".join(kept)
         return Prose(text, sentence_ends(text))
-
-
-@dataclass(frozen=True)
-class AozoraRanking:
-    """The 2022 annual access ranking as the outcome.
-
-    Reads only the top of the distribution: a work below the cut has no figure
-    rather than a small one, and the counts are censored from below at the cut
-    (1,738 for the text format, 4,762 for XHTML).
-
-    No ``average_rating`` exists here, so ``rating_shrunk`` cannot be built. Nor
-    does ``log_author_ratings_count``: an author's standing could only be summed
-    from this same ranking, which would make the control a function of the label.
-    """
-
-    root: Path = field(default_factory=lambda: data_dir() / "aozora")
-
-    @property
-    def catalogue(self) -> Path:
-        return self.root / CATALOGUE_NAME
-
-    @property
-    def label(self) -> str:
-        return f"aozora-ranking-2022@{_digest(self.catalogue)}"
-
-    def outcomes(self) -> pd.DataFrame:
-        """One row per work that has an access figure."""
-        frame = _catalogue(self.catalogue, _stamp(self.catalogue))
-        ranked = frame[frame[COUNT_COLUMN].notna()]
-        author_ids = ranked[AUTHOR_ID_COLUMN].fillna(ranked[PERSON_COLUMN])
-        if missing_author := int(ranked[AUTHOR_ID_COLUMN].isna().sum()):
-            logger.warning(
-                "%d ranked works have no row with role %r; the contributor that "
-                "carries the ranking stands in as author_id",
-                missing_author,
-                AUTHOR_ROLE,
-            )
-        years = ranked[FIRST_PUBLISHED_COLUMN].map(first_published_year)
-        if missing := int(years.isna().sum()):
-            logger.warning(
-                "%d of %d ranked works have no year in %r, and the comparison drops "
-                "rows with a missing column",
-                missing,
-                len(ranked),
-                FIRST_PUBLISHED_COLUMN,
-            )
-        return pd.DataFrame(
-            {
-                "text_id": ranked[ID_COLUMN].astype(int).to_numpy(),
-                "ratings_count": ranked[COUNT_COLUMN].astype(float).to_numpy(),
-                "author_id": author_ids.astype(int).to_numpy(),
-                "original_publication_year": years.to_numpy(),
-                "collection_year": pd.to_datetime(
-                    ranked[RELEASED_COLUMN], errors="coerce"
-                ).dt.year.to_numpy(),
-            }
-        )
-
-    def attach(self, candidates: pd.DataFrame) -> pd.DataFrame:
-        """Keep the drawn works that appear in the ranking.
-
-        Joined on ``gutenberg_id``: :func:`~.pipeline.build_corpus` renames
-        ``text_id`` before calling this, so joining on ``text_id`` finds nothing.
-        """
-        column = next((c for c in ("gutenberg_id", "text_id") if c in candidates.columns), None)
-        if column is None:
-            raise KeyError(
-                "candidates carry neither 'gutenberg_id' nor 'text_id', so there is "
-                f"nothing to join an outcome to. Columns: {sorted(candidates.columns)}"
-            )
-        matched = candidates.merge(
-            self.outcomes(),
-            left_on=column,
-            right_on="text_id",
-            how="inner",
-            validate="one_to_one",
-        )
-        if column != "text_id":
-            matched = matched.drop(columns=["text_id"])
-        matched["log_ratings_count"] = np.log1p(matched["ratings_count"])
-        logger.info("%d of %d drawn works are in the ranking", len(matched), len(candidates))
-        return matched

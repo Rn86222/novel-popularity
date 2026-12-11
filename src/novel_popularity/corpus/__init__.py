@@ -1,3 +1,4 @@
+from .aozora import AozoraCorpus, AozoraLines
 from .base import Corpus
 from .gutenberg import (
     DATASET_ID,
@@ -27,6 +28,8 @@ __all__ = [
     "REVISION",
     "SAT_MODEL_ID",
     "SAT_REVISION",
+    "AozoraCorpus",
+    "AozoraLines",
     "Corpus",
     "GutenbergBook",
     "GutenbergCorpus",
