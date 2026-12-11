@@ -21,8 +21,6 @@ FINDINGS.md は測定を日付順に追記し、過去の記載は撤回・訂�
 
 構成の一覧は [README.md](README.md) にある。以下は、そこを見ても分からない規約である。
 
-`scripts/` には現に使うものだけを置く。使わなくなったコードは消す。履歴は git に残る（2026年12月の整理より前の状態はタグ `v0-gutenberg-report`）。
-
 `data/` と `outputs/` は `.gitignore` 済み。データセット本体・LLM の重み・生成した surprisal 系列はコミットしない。
 
 **この2つの実体はリポジトリ直下とは限らない。** 置き場所は `NOVEL_POPULARITY_DATA_DIR` / `NOVEL_POPULARITY_OUTPUT_DIR` で指定する。コード側は `config.py` の `data_dir()` / `output_dir()` を経由すること（パスを直書きしない）。
