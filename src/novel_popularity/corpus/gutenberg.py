@@ -1,11 +1,4 @@
-"""Project Gutenberg texts, read from a pinned corpus snapshot.
-
-From a packaged Hugging Face dataset rather than gutenberg.org: crawling a
-volunteer-run server for thousands of books risks a block that would fall on
-everyone sharing this machine, and a snapshot pinned to a commit is a corpus
-someone else can obtain byte-for-byte instead of whatever the site served that
-day.
-"""
+"""Project Gutenberg texts, from a Hugging Face snapshot pinned to a commit."""
 
 from __future__ import annotations
 
@@ -22,21 +15,16 @@ logger = logging.getLogger(__name__)
 
 DATASET_ID = "sedthh/gutenberg_english"
 REVISION = "28973b04f28fd7be4a6186a042bc26159d4366ca"
-"""Pinned so the corpus cannot change under a rerun. 48,284 English books with
-the Project Gutenberg header and licence trailer already removed."""
+"""48,284 English books, Project Gutenberg header and licence already removed."""
 
 FICTION_LOCC = frozenset({"PZ"})
-"""Library of Congress class for fiction. PR and PS (English and American
-literature) are *not* included on their own: they also cover poetry, drama and
-essays, so they would let non-narrative text into a corpus of novels."""
+"""LoC class for fiction. PR and PS are left out: they also cover poetry, drama and essays."""
 
 _FICTION_SUBJECT = re.compile(r"\bfiction\b", re.IGNORECASE)
-"""Library of Congress subject headings mark novels with a "-- Fiction" form
-subdivision, which identifies narrative prose more precisely than the class
-letters do."""
+"""LoC subject headings mark novels with a "-- Fiction" subdivision."""
 
 MIN_CHARS = 50_000
-"""Roughly 10k tokens: below this a text is a short story or a fragment."""
+"""Books shorter than this are not drawn. Not yet justified; see docs/PIPELINE.md."""
 
 
 @dataclass(frozen=True)
@@ -54,8 +42,7 @@ class GutenbergBook:
             text_id=int(metadata["text_id"]),
             # Gutenberg titles carry embedded newlines for subtitles.
             title=" ".join(str(metadata.get("title") or "").split()),
-            # Several authors are separated by "; "; the first is the novelist,
-            # the rest are usually translators, editors or illustrators.
+            # The first of several authors is the novelist; the rest are translators etc.
             author=authors.split(";")[0].strip() or None,
             subjects=str(metadata.get("subjects") or ""),
             locc=str(metadata.get("locc") or ""),
@@ -69,11 +56,7 @@ def _is_fiction(subjects: str, locc: str) -> bool:
 
 
 def load_catalogue() -> pd.DataFrame:
-    """Metadata for every book in the snapshot, one row per Gutenberg text.
-
-    Downloads the snapshot on first use and memory-maps it thereafter, so the
-    text column is not read into memory here.
-    """
+    """Metadata for every book in the snapshot, one row per Gutenberg text."""
     dataset = load_dataset(DATASET_ID, revision=REVISION, split="train")
     rows = []
     for metadata_json, n_chars in zip(
@@ -105,13 +88,7 @@ def fiction_catalogue(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
 
 
 def sample_fiction(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataFrame:
-    """Draw ``n`` novels uniformly at random.
-
-    Uniformly, not by any popularity ranking. Sampling the most-downloaded books
-    would select on one measure of popularity and then analyse another, which
-    truncates the very dimension under study — the mistake that made the first
-    pilot's corpus unusable.
-    """
+    """Draw ``n`` novels uniformly at random."""
     catalogue = fiction_catalogue(min_chars=min_chars)
     if n >= len(catalogue):
         logger.info("requested %d books, taking all %d available", n, len(catalogue))
@@ -120,13 +97,7 @@ def sample_fiction(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataF
 
 
 def load_texts(text_ids: list[int], *, batch_size: int = 256) -> dict[int, str]:
-    """Full text for the requested Gutenberg ids.
-
-    Streamed in batches and stopped as soon as every requested id has been seen.
-    Indexing the columns instead (``dataset["TEXT"]``) materialises all 48,284
-    texts, some 17 GB, whatever was asked for — which several shards preprocessing
-    in parallel cannot afford.
-    """
+    """Full text for the requested ids, streamed so the whole 17 GB is never in memory."""
     wanted = set(text_ids)
     dataset = load_dataset(DATASET_ID, revision=REVISION, split="train")
     texts: dict[int, str] = {}
@@ -147,11 +118,7 @@ def load_texts(text_ids: list[int], *, batch_size: int = 256) -> dict[int, str]:
 
 @dataclass(frozen=True)
 class GutenbergCorpus:
-    """The pinned Gutenberg snapshot, as a :class:`~.base.Corpus`.
-
-    Cheap to construct: ``datasets`` memory-maps the snapshot and shares it
-    across instances, so this holds nothing of its own.
-    """
+    """The pinned Gutenberg snapshot, as a :class:`~.base.Corpus`."""
 
     revision: str = REVISION
     min_chars: int = MIN_CHARS

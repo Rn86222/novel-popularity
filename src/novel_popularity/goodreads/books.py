@@ -1,12 +1,4 @@
-"""Parse the Goodreads book dump into a table keyed by work.
-
-Goodreads records one row per *edition* (``book_id``). A novel with a hardback,
-a paperback and three reissues therefore has its readership split across five
-rows, and taking any single row understates popularity by an amount that varies
-with how often the book was republished — which is itself a function of how
-popular it is. Aggregating to ``work_id`` is not a tidiness step; skipping it
-would bias the outcome variable in the direction of the hypothesis.
-"""
+"""Parse the Goodreads dumps into one row per work, summing readership over editions."""
 
 from __future__ import annotations
 
@@ -46,11 +38,7 @@ BOOK_FIELDS = (
 
 
 def iter_json_lines(path: Path, *, description: str) -> Iterator[dict[str, Any]]:
-    """Stream a gzipped JSON-lines dump one record at a time.
-
-    The book dump does not fit comfortably in memory as parsed objects, so
-    nothing here materialises the whole file.
-    """
+    """Stream a gzipped JSON-lines dump one record at a time."""
     with gzip.open(path, "rt", encoding="utf-8") as f:
         for line in tqdm(f, desc=description, unit=" rec", unit_scale=True):
             yield json.loads(line)
@@ -93,12 +81,7 @@ def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
 
 
 def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
-    """Collapse editions to works, summing readership across editions.
-
-    ``average_rating`` is recombined as a ratings-count-weighted mean, because a
-    reissue with four ratings must not carry the same weight as the printing that
-    accumulated forty thousand.
-    """
+    """Collapse editions to works; the rating is the ratings-weighted mean."""
     editions = editions[editions["work_id"].notna()].copy()
     editions["rating_mass"] = editions["average_rating"] * editions["ratings_count"]
 
@@ -115,8 +98,7 @@ def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
     )
     works = works.drop(columns="rating_mass")
 
-    # Represent each work by its most-rated edition: that edition's title,
-    # language and author are the ones readers actually encountered.
+    # Title, language and author come from the most-rated edition.
     primary = (
         editions.sort_values("ratings_count", ascending=False)
         .groupby("work_id", sort=False)
@@ -130,14 +112,7 @@ def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_work_table(*, path: Path | None = None) -> pd.DataFrame:
-    """Work-level records, for the original publication year.
-
-    Editions carry the year *that printing* appeared, so aggregating them gives
-    the date of some reissue rather than of the novel. Taking the minimum across
-    editions — which this pipeline did at first — instead picks up whichever
-    edition has the most corrupt year field, and dated `A Farewell to Arms` to
-    1392. The works dump records the real thing.
-    """
+    """Original publication year per work (edition years are reissue dates)."""
     source = path or goodreads_dir() / "goodreads_book_works.json.gz"
     rows = [
         {
@@ -153,13 +128,7 @@ def build_work_table(*, path: Path | None = None) -> pd.DataFrame:
 
 
 YEAR_RANGE = (-800, 2028)
-"""Bounds outside which a publication year is a data error, not an old book.
-
-The field carries sentinel values — 24 works are dated 32767, the maximum of a
-signed 16-bit integer — and a handful of years in the 22000s. About 0.01% of
-works are affected, but a single 32767 in a regressor is enough to distort a
-control, so they are dropped rather than clamped: the true year is unknown, and
-inventing one is worse than admitting the gap."""
+"""Years outside this are sentinel values such as 32767, and are dropped."""
 
 
 def _plausible_year(year: int | None) -> int | None:
@@ -202,11 +171,7 @@ def build_genre_table(*, path: Path | None = None) -> pd.DataFrame:
 
 
 def build_and_cache(*, force: bool = False) -> Path:
-    """Build the work-level table once and cache it as parquet.
-
-    Parsing 2.3M JSON records takes minutes; every downstream step reads the
-    cached table instead.
-    """
+    """Build the work-level table once and cache it as parquet."""
     cache = ensure_dir(goodreads_dir()) / "works.parquet"
     if cache.exists() and not force:
         logger.info("using cached %s", cache)

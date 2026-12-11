@@ -1,10 +1,4 @@
-"""The cache decision must be made the same way in both places that make it.
-
-``score_corpus`` decides which books to load text for; ``_load_or_score`` decides
-which books to score. When those two disagreed, books holding a cache file from
-an earlier setting were scored without text — and silently dropped from the run
-with only a warning.
-"""
+"""Preprocessing and surprisal stages: caching, retention and refusal of mismatched input."""
 
 import logging
 from pathlib import Path
@@ -140,12 +134,7 @@ def draw(ids: list[int]) -> pd.DataFrame:
 
 
 class TestPrepareProse:
-    """A rule that fits nothing has to say so at the stage that produced it.
-
-    The retention threshold is enforced book by book at scoring time, so a rule
-    that empties every text used to leave this stage reporting success and the
-    next one dropping the whole corpus with no reason given for it.
-    """
+    """A rule that fits nothing must fail at the preprocessing stage."""
 
     def test_a_rule_that_keeps_everything_writes_every_book(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -169,8 +158,7 @@ class TestPrepareProse:
     def test_a_book_reduced_to_nothing_is_not_written(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Writing it would make the next pass a no-op, and the failure would then
-        # be reported once and never again.
+        # Otherwise the next pass would skip it and report nothing.
         run = prose_run(tmp_path, monkeypatch, "nothing")
         for _ in range(2):
             with pytest.raises(ValueError):

@@ -23,57 +23,40 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_NAME: Final = "cards(青空文庫テキストデータ).zip"
 CATALOGUE_NAME: Final = "merged_combined_2022_title.csv"
-"""``list_person_all_extended`` joined with the 2022 annual access ranking."""
+"""The catalogue ``list_person_all_extended``, with the 2022 access ranking joined (unused)."""
 
 MIN_CHARS: Final = 20_000
-"""Works shorter than this are not drawn. Derived from the token floor of the
-removed features (v0-gutenberg-report); to be re-decided with the analysis."""
+"""Works shorter than this are not drawn. Not yet justified; see docs/PIPELINE.md."""
 
 _RUBY: Final = re.compile(r"《[^》]*》")
 _ANNOTATION: Final = re.compile(r"(?<!※)［＃[^［］]*］")
-"""An annotation, innermost first (they nest), and never a 外字."""
+"""An annotation other than a 外字, innermost first since they nest."""
 _RUBY_MARK: Final = "｜"
 _COLOPHON_LINE: Final = re.compile(r"^[=\-]*(?:翻訳の?)?底本：", re.MULTILINE)
-"""Starts the colophon, which runs to the end of the file.
-
-Anchored to a line start because ``底本`` also occurs in sentences. Spellings in
-this archive: ``底本：`` 17,012 files, ``翻訳の底本：`` 101, ``翻訳底本：`` 1, and one
-behind a rule of ``=``. 41 files have no colophon.
-"""
+"""Starts the colophon, which runs to the end of the file. Line start only: 底本 occurs in prose."""
 
 _LINE_BREAK: Final = re.compile(r"\r\n?")
-"""Two files use a bare carriage return, which the rules below would read as no
-line break at all."""
+"""Some files use a bare carriage return."""
 _NOTE_RULE: Final = "-" * 55
-"""Delimits the block explaining the markup, between the heading and the text."""
+"""Delimits the block explaining the markup."""
 _NOTE_LIMIT: Final = 2_000
-"""How far in the second rule line may be for the block to be cut. It ends at
-character 263 in the median file and 461 at the 99th percentile."""
+"""The block is cut only if it ends within this many characters."""
 
 _MEMBER: Final = re.compile(r"cards/\d{6}/files/(\d+)_[^/]*/[^/]+\.txt$")
 """``cards/<person id>/files/<work id>_<edition>/<the same>.txt``."""
 
 FICTION_NDC: Final = re.compile(r"\bK?9\d3\b")
-"""NDC for 小説・物語 in any literature: 913 Japanese, 933 English, 953 French and
-so on, ``K`` for the children's collection. The third digit is the form, so 911
-詩歌, 912 戯曲 and 914 随筆 are excluded. The analogue of :data:`FICTION_LOCC`."""
+"""NDC 小説・物語 in any literature (913, 933, ...; ``K`` for children's books)."""
 _TERMINAL_RUN: Final = frozenset("。！？…」』.!?\"'”’")
 
 ID_COLUMN: Final = "作品ID"
-PERSON_COLUMN: Final = "人物ID"
 ROLE_COLUMN: Final = "役割フラグ"
 AUTHOR_ROLE: Final = "著者"
-AUTHOR_ID_COLUMN: Final = "著者ID"
-"""Added by :func:`_catalogue`."""
 CLASS_COLUMN: Final = "分類番号"
 
 
 def strip_markup(raw: str) -> str:
-    """One decoded file reduced to its text: no heading, colophon, ruby or notes.
-
-    Those four and nothing else. 外字 notation (``※［＃…］``) stands for a character
-    of the text, so it is left in place.
-    """
+    """Remove heading, colophon, ruby and annotations; keep 外字 notation, which is text."""
     body = _LINE_BREAK.sub("\n", raw)
     colophon = _COLOPHON_LINE.search(body)
     if colophon:
@@ -102,10 +85,7 @@ _GAIJI: Final = re.compile(r"※［＃[^］]*］")
 
 
 def sentence_ends(text: str) -> tuple[int, ...]:
-    """Index of the last character of each sentence.
-
-    A run of terminal characters ends once, so ``」`` after ``。`` counts once.
-    """
+    """Index of the last character of each run of sentence-final characters."""
     return tuple(
         index
         for index, character in enumerate(text)
@@ -132,11 +112,7 @@ def _members(archive: Path, stamp: tuple[int, int]) -> dict[int, str]:
 
 @lru_cache(maxsize=4)
 def _lengths(archive: Path, stamp: tuple[int, int]) -> dict[int, int]:
-    """Characters each work has after :func:`strip_markup`.
-
-    Reads every file, about ten seconds for the collection. The compressed size
-    would count ruby and colophon, which are never scored.
-    """
+    """Characters each work has after :func:`strip_markup`."""
     members = _members(archive, stamp)
     with zipfile.ZipFile(archive) as bundle:
         return {
@@ -147,28 +123,15 @@ def _lengths(archive: Path, stamp: tuple[int, int]) -> dict[int, int]:
 
 @lru_cache(maxsize=4)
 def _catalogue(path: Path, stamp: tuple[int, int]) -> pd.DataFrame:
-    """One row per work, the author's row where there is one.
-
-    A work with a translator has a row per contributor; the name drawn with the
-    work has to be the author's.
-    """
+    """One row per work: the author's row where there is one, not a translator's."""
     del stamp
     frame = pd.read_csv(path, encoding="utf-8-sig", low_memory=False)
-    authors = frame[frame[ROLE_COLUMN] == AUTHOR_ROLE].drop_duplicates(ID_COLUMN)
     frame = frame.sort_values(ROLE_COLUMN, key=lambda role: role != AUTHOR_ROLE, kind="stable")
-    frame = frame.drop_duplicates(ID_COLUMN, keep="first").reset_index(drop=True)
-    frame[AUTHOR_ID_COLUMN] = frame[ID_COLUMN].map(
-        dict(zip(authors[ID_COLUMN], authors[PERSON_COLUMN], strict=True))
-    )
-    return frame
+    return frame.drop_duplicates(ID_COLUMN, keep="first").reset_index(drop=True)
 
 
 def _digest(*paths: Path) -> str:
-    """Identity of these files, in twelve hex characters.
-
-    The archive is hashed by member names and sizes from the central directory:
-    reading 264 MB to name a corpus costs more than the identity is worth.
-    """
+    """Twelve hex characters identifying these files; a zip by member names and sizes."""
     digest = hashlib.sha256()
     for path in paths:
         if path.suffix == ".zip":
@@ -242,7 +205,7 @@ class AozoraCorpus:
         carrying = sum(gaiji_counts(text) > 0 for text in found.values())
         if carrying:
             logger.info(
-                "%d of %d works still hold 外字 notation, which will be scored as it stands",
+                "%d of %d works still hold 外字 notation",
                 carrying,
                 len(found),
             )
@@ -251,11 +214,7 @@ class AozoraCorpus:
 
 @dataclass(frozen=True)
 class AozoraLines:
-    """Paragraphs from line breaks, sentence ends from punctuation.
-
-    青空文庫 breaks a line where a paragraph ends, so the flatten-and-segment
-    machinery in :mod:`.corpus.sentences` has no hard wrapping to undo here.
-    """
+    """Paragraphs from line breaks, which 青空文庫 puts only at paragraph ends."""
 
     min_unit_words: int = MIN_UNIT_WORDS
     min_unit_chars: int = MIN_UNIT_CHARS
@@ -275,8 +234,7 @@ class AozoraLines:
     def to_prose(self, raw: str) -> Prose:
         kept: list[str] = []
         for line in raw.split("\n"):
-            # Collapsed for the reason the Gutenberg rule collapses, and it also
-            # removes the ideographic space indenting every paragraph.
+            # Also removes the ideographic space indenting each paragraph.
             unit = " ".join(line.split())
             if is_prose(unit, min_words=self.min_unit_words, min_chars=self.min_unit_chars):
                 kept.append(unit)

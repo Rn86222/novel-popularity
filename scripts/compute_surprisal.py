@@ -1,14 +1,7 @@
-"""Compute surprisal sequences: corpus, prose, surprisal.
+"""Draw a corpus, preprocess it, and compute surprisal; see docs/PIPELINE.md.
 
-    rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --n-books 200
-
-Every stage caches to disk, so a run interrupted partway through a few hundred
-novels resumes rather than restarts. The output is one ``.npz`` per book under
-``outputs/scores/<run>/surprisal/``.
-
-Run with ``--prose-only`` first, then without it. Both stages split across devices
-with a distinct ``--shard`` per GPU. Gutenberg is segmented with SaT, which needs a
-GPU; 青空文庫 is split on its own line breaks.
+    rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --prose-only
+    rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id>
 """
 
 from __future__ import annotations

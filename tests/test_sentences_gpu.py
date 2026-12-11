@@ -1,12 +1,4 @@
-"""Checks against the real segmenter.
-
-Deselected by default (see ``addopts`` in pyproject.toml) because they download
-weights and need a GPU. Run with ``rye run test -m gpu``.
-
-The cases are the ones that decided the design: dialogue, which is where the
-previous segmenter failed, and text whose line breaks say the opposite of what the
-paragraph rule assumes.
-"""
+"""Checks against the real segmenter; needs a GPU (``rye run test -m gpu``)."""
 
 import pytest
 
@@ -14,8 +6,7 @@ from novel_popularity.corpus.sentences import SaTSegmenter, flatten, sentence_en
 
 pytestmark = pytest.mark.gpu
 
-# Real dialogue. pysbd did not break after a closing quotation mark, so runs of
-# dialogue came out as one segment: 3,324 words at the worst in Sherlock Holmes.
+# Dialogue: sentences end after the closing quotation mark.
 DIALOGUE = (
     "“I have no data yet,” he answered. “It is a capital mistake to "
     "theorise before one has data.” “Frequently.” “How often?” "
@@ -23,8 +14,7 @@ DIALOGUE = (
     "advantage of me,” said I."
 )
 
-# Wrapped in the shape 59.7% of this corpus uses: a blank line after every line,
-# so the blank line is the wrap and the single newline is the paragraph break.
+# A blank line after every wrapped line; the single newline is the paragraph break.
 WRAPPED = (
     "cape the acquaintance now.”\r\n"
     "The astonishment of the ladies was just what he wished—that of Mrs.\r\n\r\n"
@@ -51,8 +41,7 @@ def test_dialogue_does_not_come_out_as_one_segment(segmenter: SaTSegmenter) -> N
 
 
 def test_a_wrap_inside_a_sentence_is_not_a_paragraph_break(segmenter: SaTSegmenter) -> None:
-    # The case the blank-line rule and any punctuation rule both get wrong: the
-    # period after "Mrs." looks like a sentence end and is not one.
+    # The period after "Mrs." is not a sentence end.
     prose = segmenter.to_prose(WRAPPED)
     assert "that of Mrs. Bennet perhaps surpassing" in prose.text
 

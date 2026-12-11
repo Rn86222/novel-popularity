@@ -1,12 +1,4 @@
-"""End-to-end checks against a real model.
-
-Deselected by default (see ``addopts`` in pyproject.toml) because they download
-weights and need a GPU. Run with ``rye run test -m gpu``.
-
-The assertions are behavioural and model-agnostic: they check that surprisal
-responds to context the way information content must, not that any particular
-number comes out.
-"""
+"""Checks against a real model; needs a GPU (``rye run test -m gpu``)."""
 
 import numpy as np
 import pytest
@@ -24,7 +16,9 @@ SENTENCE = "The lighthouse keeper counted the ships that passed the harbour each
 
 @pytest.fixture(scope="module")
 def scorer() -> HFSurprisalScorer:
-    return HFSurprisalScorer(MODEL, window_size=WINDOW_SIZE, context_prefix=CONTEXT_PREFIX)
+    return HFSurprisalScorer(
+        MODEL, window_size=WINDOW_SIZE, context_prefix=CONTEXT_PREFIX, preprocessing="test"
+    )
 
 
 def test_scoring_is_deterministic(scorer: HFSurprisalScorer) -> None:

@@ -19,12 +19,7 @@ _TIMEOUT = (10.0, 60.0)
 
 
 def fetch_file(url: str, destination: Path, *, force: bool = False) -> Path:
-    """Download ``url`` to ``destination``, resuming a partial transfer where the server allows it.
-
-    The download lands in a ``.part`` file and is renamed only once the server's
-    advertised length is fully received, so an interrupted run can never leave
-    behind a truncated file that later looks complete.
-    """
+    """Download ``url`` via a ``.part`` file, resuming where the server allows it."""
     if destination.exists() and not force:
         logger.info(
             "%s already present (%.2f MB)", destination.name, destination.stat().st_size / 1024**2

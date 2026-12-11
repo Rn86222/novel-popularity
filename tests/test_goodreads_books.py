@@ -42,8 +42,7 @@ def test_readership_is_summed_across_editions() -> None:
 
 def test_average_rating_is_weighted_by_how_many_rated_each_edition() -> None:
     works = aggregate_to_works(make_editions()).set_index("work_id")
-    # A reissue with 200 ratings must not count as much as the printing with
-    # 1000: (4.0*1000 + 3.0*200) / 1200.
+    # (4.0*1000 + 3.0*200) / 1200
     assert works.loc["w1", "average_rating"] == pytest.approx((4.0 * 1000 + 3.0 * 200) / 1200)
 
 

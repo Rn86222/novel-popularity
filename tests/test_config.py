@@ -1,9 +1,4 @@
-"""A run's directory is its identity: two sets of settings must never share one.
-
-Before runs existed, ``outputs/surprisal/`` was a single directory, so rescoring
-under new preprocessing overwrote the sequences the report was built from, file by
-file, with nothing recording that they were gone.
-"""
+"""Two sets of settings must never share a run directory."""
 
 from __future__ import annotations
 
@@ -74,6 +69,5 @@ class TestResolve:
     def test_an_unreadable_manifest_does_not_stop_resolution(self) -> None:
         run = make({"model": "a"}, date="2026-08-18").save()
         run.manifest_path.write_text("not json")
-        # Falls through to a fresh directory rather than raising: a corrupt
-        # manifest must not make the pipeline unrunnable.
+        # A corrupt manifest is skipped, not fatal.
         assert make({"model": "a"}, date="2026-08-22").date == "2026-08-22"

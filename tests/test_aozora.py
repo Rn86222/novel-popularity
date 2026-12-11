@@ -1,8 +1,4 @@
-"""青空文庫 as a corpus, on a synthetic archive.
-
-The real archive is 264 MB and lives outside the repository, so everything here
-runs against a few files built in a temporary directory.
-"""
+"""青空文庫 as a corpus, on a small synthetic archive."""
 
 import zipfile
 from pathlib import Path
@@ -82,15 +78,13 @@ class TestStripMarkup:
         assert strip_markup("　本文だけ。\n底本：どこか") == "本文だけ。"
 
     def test_a_gaiji_notation_is_kept(self) -> None:
-        # It stands for a character of the text, not for markup around it, so
-        # removing it would leave a hole.
+        # It stands for a character of the text.
         text = make_text("　※［＃「言＋墟のつくり」、第4水準2-88-74］の字。")
         assert strip_markup(text) == "※［＃「言＋墟のつくり」、第4水準2-88-74］の字。"
         assert gaiji_counts(strip_markup(text)) == 1
 
     def test_an_annotation_around_a_gaiji_survives_with_it(self) -> None:
-        # The consequence of keeping 外字: the enclosing annotation can no longer
-        # be matched. 317 annotations in 137 of the 17,156 files.
+        # Keeping 外字 leaves the annotation around it in place.
         body = "　ネスト［＃「※［＃あ、1-2-3］」に傍点］の例。"
         assert "に傍点" in strip_markup(make_text(body))
 
@@ -106,7 +100,7 @@ class TestStripMarkup:
         assert strip_markup("　彼は底本：と書いた。\n底本：どこか") == "彼は底本：と書いた。"
 
     def test_a_bare_carriage_return_still_breaks_lines(self) -> None:
-        # Two files use one. Without this the whole book is a single paragraph.
+        # Some files use a bare carriage return.
         prose = strip_markup("　一行目。\r　二行目。\r底本：どこか")
         assert prose == "一行目。\n　二行目。"
 

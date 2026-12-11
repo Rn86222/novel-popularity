@@ -41,8 +41,7 @@ def test_windows_stay_within_the_model_context(
 def test_scored_tokens_get_the_requested_context_once_past_the_start() -> None:
     context_prefix = 3
     windows = list(iter_windows(25, 10, context_prefix))
-    # The opening window has no earlier text to draw on, so its first scored
-    # tokens are unavoidably context-starved. Every later window is not.
+    # Only the first window has less context than the prefix.
     for w in windows[1:]:
         assert w.context_length == context_prefix
 

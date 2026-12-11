@@ -1,9 +1,4 @@
-"""Unit length, counted in whatever the writing system offers.
-
-The rule these serve drops headings and page numbers by length. Counting words
-does that where words are spaced and silently drops every paragraph where they
-are not, which is how an all-Japanese corpus reduces to nothing.
-"""
+"""Unit length in words, or in characters for Japanese."""
 
 import pytest
 
@@ -36,8 +31,7 @@ def test_english_units_are_still_measured_in_words() -> None:
 
 
 def test_a_japanese_paragraph_is_measured_in_characters() -> None:
-    # Four words by any count, and one under .split(): the rule that returns
-    # False here is the one that empties a corpus.
+    # One item under .split().
     assert long_enough("どこで生れたか頓と見当がつかぬ", min_words=5)
 
 

@@ -1,10 +1,4 @@
-"""Each case here is a real artifact measured in the corpus, not an invented one.
-
-The segmenter itself is exercised in ``tests/test_sentences_gpu.py``, which needs
-a GPU. What is exercised here is everything that turns its output into text: the
-sentence ends are handed in, so a disagreement between model and assembly stays
-diagnosable.
-"""
+"""Turning sentence ends into prose; the segmenter itself is in test_sentences_gpu.py."""
 
 from __future__ import annotations
 
@@ -19,9 +13,7 @@ from novel_popularity.corpus.sentences import (
     sentence_ends,
 )
 
-# Pride and Prejudice (gutenberg 1342) verbatim. Every line here is followed by a
-# blank line, so the blank line is the wrap and the single newline is the
-# paragraph break -- the shape 59.7% of this corpus has.
+# Pride and Prejudice (gutenberg 1342): the blank line is the wrap, the newline the break.
 WRAPPED = (
     "cape the acquaintance now.”\r\n"
     "The astonishment of the ladies was just what he wished—that of Mrs.\r\n\r\n"
@@ -47,8 +39,7 @@ class TestFlatten:
         assert flattened.break_positions == (3, 5)
 
     def test_a_space_inside_a_line_is_not_a_candidate(self) -> None:
-        # No Gutenberg text starts a paragraph mid-line, so only runs holding a
-        # newline can encode a paragraph break.
+        # Only runs holding a newline can be paragraph breaks.
         assert flatten("one two three").break_positions == ()
 
     def test_leading_and_trailing_whitespace_leave_no_candidate(self) -> None:
@@ -72,15 +63,13 @@ class TestSentenceEnds:
         assert sentence_ends(["Yes.   "]) == frozenset({3})
 
     def test_empty_segments_contribute_nothing(self) -> None:
-        # Offsets are against the concatenation, so the blank segment still
-        # advances it: "" + "  " + "Yes." puts the period at 5.
+        # "" + "  " + "Yes." puts the period at 5.
         assert sentence_ends(["", "  ", "Yes."]) == frozenset({5})
 
 
 class TestAssemble:
     def test_a_wrap_that_is_not_a_sentence_end_becomes_a_space(self) -> None:
-        # The case the blank-line rule gets wrong: it splits "Mrs." from
-        # "Bennet", and so does any rule that reads the period as a sentence end.
+        # The period after "Mrs." is not a sentence end.
         flattened = flatten(WRAPPED)
         ends = ends_after(flattened.text, "acquaintance now.”", "while.")
         prose = assemble(flattened, ends)
@@ -116,8 +105,7 @@ class TestAssemble:
         assert prose.sentence_ends == (7, 19, 32)
 
     def test_a_final_sentence_the_text_cuts_off_still_ends(self) -> None:
-        # A book ends mid-sentence more often than not: the last thing in the
-        # file is a colophon the filter drops, and what precedes it was cut.
+        # Books often end mid-sentence once the colophon is dropped.
         flattened = flatten("She was halfway through the door when")
         prose = assemble(flattened, frozenset())
         assert prose.text == "She was halfway through the door when"
@@ -169,12 +157,7 @@ class TestIsProse:
 
 
 class TestUnspacedUnits:
-    """The rule has to hold for a writing system that does not space its words.
-
-    Without this, ``.split()`` returns one item for a whole paragraph, every unit
-    of an all-Japanese book fails the length test, and the book is reduced to
-    nothing without an exception anywhere.
-    """
+    """The length rule must hold for Japanese, which does not space its words."""
 
     @pytest.mark.parametrize(
         "unit",

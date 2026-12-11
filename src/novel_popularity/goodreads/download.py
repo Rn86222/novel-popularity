@@ -1,14 +1,6 @@
-"""Fetch the UCSD Goodreads Book Graph dumps.
+"""Fetch the UCSD Goodreads Book Graph dumps from the lab's HTTP mirror.
 
-Files come from the lab's plain-HTTP mirror rather than the Google Drive links
-on the project page: Drive serves large files behind a confirmation interstitial
-and throttles repeated access, while the mirror supports ranged resumption.
-
-Citation required by the dataset authors:
-    Mengting Wan, Julian McAuley. "Item Recommendation on Monotonic Behavior
-    Chains", RecSys 2018.
-    Mengting Wan, Rishabh Misra, Ndapa Nakashole, Julian McAuley. "Fine-Grained
-    Spoiler Detection from Large-Scale Review Corpora", ACL 2019.
+The dataset authors require citations; see docs/REFERENCES.md.
 """
 
 from __future__ import annotations
@@ -29,13 +21,7 @@ REQUIRED_DUMPS: tuple[str, ...] = (
     "goodreads_book_genres_initial.json.gz",
     "goodreads_book_works.json.gz",
 )
-"""What the work-level table is built from, and all the pipeline reads.
-
-About 2.1 GB together. The book-level dump carries the average rating and how
-many ratings stand behind it, which the reported outcomes are computed from;
-works collapses editions to one row, authors supplies each author's total
-ratings, genres the shelf shares.
-"""
+"""What the work-level table is built from; about 2.1 GB."""
 
 READER_DUMPS: tuple[str, ...] = (
     "book_id_map.csv",
@@ -43,10 +29,7 @@ READER_DUMPS: tuple[str, ...] = (
     "goodreads_interactions.csv",
     "user_id_map.csv",
 )
-"""Individual ratings and review text: about 9.3 GB, read by nothing here.
-
-Listed because a reader-level analysis needs them; nothing here requires them.
-"""
+"""Individual ratings and review text; about 9.3 GB, read by nothing here."""
 
 DUMPS: tuple[str, ...] = REQUIRED_DUMPS + READER_DUMPS
 
@@ -65,9 +48,5 @@ def download(name: str, *, force: bool = False) -> Path:
 def download_all(
     names: tuple[str, ...] = REQUIRED_DUMPS, *, force: bool = False
 ) -> dict[str, Path]:
-    """Fetch several dumps in sequence, skipping any already present.
-
-    Defaults to what the pipeline reads rather than to everything: the
-    reader-level dumps are four times the size and no code here opens them.
-    """
+    """Fetch several dumps in sequence, skipping any already present."""
     return {name: download(name, force=force) for name in names}

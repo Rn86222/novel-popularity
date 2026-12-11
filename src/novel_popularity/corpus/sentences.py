@@ -1,15 +1,6 @@
-"""Reduce a Gutenberg text to prose using SaT sentence boundaries.
+"""Reduce a Gutenberg text to prose: a line break is a paragraph break where SaT ends a sentence.
 
-A line break is kept as a paragraph break where SaT ends a sentence there, and
-flattened to a space where it does not. No threshold, and no per-book verdict
-about which kind of line break the transcriber used for what: a paragraph break
-always lands on a sentence end because a paragraph does not stop mid-sentence,
-while a wrap lands anywhere.
-
-Punctuation cannot stand in for the model — the period in
-``of Mrs.\r\n\r\nBennet perhaps`` is not a sentence end — and sentence-final is
-necessary rather than sufficient, since a wrap can fall just after one. What that
-costs is in docs/PIPELINE.md.
+Why, and how accurate it is, is in docs/PIPELINE.md.
 """
 
 from __future__ import annotations
@@ -22,20 +13,12 @@ from typing import Final
 from .units import MIN_UNIT_CHARS, long_enough
 
 SAT_MODEL_ID: Final = "sat-12l-sm"
-"""The 12-layer supervised-mixture model. "sm" is trained on text whose
-punctuation and case have been corrupted, which is the case that matters here:
-the input has had every line break flattened away before it is segmented."""
+"""Trained on corrupted punctuation and case, which suits input with its line breaks flattened."""
 
 SAT_REVISION: Final = "d70c72a9331b2d5a9e82baad00c64964a23a09bb"
-"""Pinned commit, not a branch: branches move and this decides the scored text."""
 
 MIN_UNIT_WORDS: Final = 5
-"""Below this a unit is furniture — unless it ends in sentence-final punctuation.
-
-Length alone cannot separate a heading from a line of dialogue, since both are
-short: ``Down the Rabbit-Hole`` has no terminal punctuation and ``"Frequently."``
-does. Dropping on length alone deletes real prose — 2.1% of the words of *The
-Adventures of Sherlock Holmes*, 98% of them sentence-final."""
+"""Shorter units are dropped as headings unless they end in sentence-final punctuation."""
 
 _TERMINAL: Final = frozenset(
     ".!?\u2026"  # full stop, exclamation, question, ellipsis
@@ -43,8 +26,7 @@ _TERMINAL: Final = frozenset(
     "\u3002\uff01\uff1f"  # the same three, full width
     "\u300d\u300f"  # the quotation marks that close Japanese dialogue
 )
-"""Brackets are deliberately absent: ``[15]``, ``{iv}`` and the full-width
-parentheses are page numbers, which is what the filter is for."""
+"""No brackets: ``[15]`` and ``{iv}`` are page numbers."""
 
 
 _CHUNK = re.compile(r"\S+")
@@ -53,17 +35,11 @@ _NEWLINE = re.compile(r"[\r\n]")
 
 @dataclass(frozen=True)
 class Flattened:
-    """A text with every whitespace run replaced by a single space.
-
-    Flattening is what removes the transcriber's convention from the input: the
-    segmenter never sees a line break, so it cannot follow one.
-    """
+    """A text with every whitespace run replaced by a single space."""
 
     text: str
     break_positions: tuple[int, ...]
-    """Index in :attr:`text` of each space that replaced a whitespace run
-    containing a newline. These are the candidate paragraph breaks; a run inside
-    a line is not one, because no Gutenberg text starts a paragraph mid-line."""
+    """Index in :attr:`text` of each space that replaced a run containing a newline."""
 
 
 @dataclass(frozen=True)
@@ -72,8 +48,7 @@ class Prose:
 
     text: str
     sentence_ends: tuple[int, ...]
-    """Index in :attr:`text` of the last character of each sentence, so that
-    per-sentence quantities are computed over the text that was scored."""
+    """Index in :attr:`text` of the last character of each sentence."""
 
     @property
     def n_sentences(self) -> int:
@@ -101,11 +76,7 @@ def flatten(raw: str) -> Flattened:
 
 
 def sentence_ends(segments: Sequence[str]) -> frozenset[int]:
-    """Index of the last non-space character of each segment.
-
-    Takes the segments as returned with ``strip_whitespace=False``, whose
-    concatenation is the text itself, so the offsets need no realignment.
-    """
+    """Index of the last non-space character of each segment (segments concatenate to the text)."""
     ends: list[int] = []
     offset = 0
     for segment in segments:
@@ -119,11 +90,7 @@ def sentence_ends(segments: Sequence[str]) -> frozenset[int]:
 def is_prose(
     unit: str, *, min_words: int = MIN_UNIT_WORDS, min_chars: int = MIN_UNIT_CHARS
 ) -> bool:
-    """Whether a unit is prose rather than a heading, page number or index line.
-
-    Terminal punctuation decides most units; length judges the rest, in words or
-    characters according to the writing system.
-    """
+    """Whether a unit is long enough or ends in sentence-final punctuation."""
     stripped = unit.strip()
     if not stripped:
         return False
@@ -139,12 +106,7 @@ def assemble(
     min_words: int = MIN_UNIT_WORDS,
     min_chars: int = MIN_UNIT_CHARS,
 ) -> Prose:
-    """Turn flattened text plus sentence ends into prose.
-
-    A line break becomes a paragraph break where it coincides with a sentence
-    end, and a single space where it does not. Units that are not prose are
-    dropped; the rest are joined by a single newline.
-    """
+    """Make line breaks at sentence ends paragraph breaks, and drop units that are not prose."""
     characters = list(flattened.text)
     for position in flattened.break_positions:
         if position - 1 in ends:
@@ -173,12 +135,7 @@ def assemble(
 
 
 def segmentation_label(model_id: str = SAT_MODEL_ID, revision: str = SAT_REVISION) -> str:
-    """Names the segmentation, for :attr:`ScoringMetadata.preprocessing`.
-
-    Enough to keep sequences produced under different segmentation from pooling;
-    the rest is written beside the text itself. Also used as a directory name, so
-    it holds nothing that needs quoting.
-    """
+    """Names the segmentation, for :attr:`ScoringMetadata.preprocessing` and directory names."""
     return f"sentences-{model_id}-{revision[:7]}"
 
 
@@ -200,13 +157,7 @@ class SegmentationMetadata:
 
 
 class SaTSegmenter:
-    """Sentence boundaries from SaT, and prose assembled from them.
-
-    float16 by default: four times faster (150k against 37k characters per second
-    on an A6000) and measured to give byte-identical prose on three books spanning
-    both line-break conventions, differing at one or two sentence ends in 6,408,
-    none of them at a line break.
-    """
+    """Sentence boundaries from SaT, and prose assembled from them."""
 
     def __init__(
         self,
@@ -221,8 +172,7 @@ class SaTSegmenter:
         min_unit_words: int = MIN_UNIT_WORDS,
         min_unit_chars: int = MIN_UNIT_CHARS,
     ) -> None:
-        # Imported here so that the pure functions above can be tested without
-        # paying for 1.1 GB of weights.
+        # Imported here so the functions above can be tested without the weights.
         from wtpsplit import SaT
 
         self._sat = SaT(model_id, from_pretrained_kwargs={"revision": revision})
@@ -256,12 +206,7 @@ class SaTSegmenter:
         return asdict(self.metadata)
 
     def segment(self, text: str) -> list[str]:
-        """Split flattened text into sentences, verbatim.
-
-        The segments must concatenate back to the input, since their lengths stand
-        in for character offsets. Checked rather than assumed: stripping
-        whitespace would shift every offset after the first segment.
-        """
+        """Split flattened text into sentences that concatenate back to it."""
         segments: list[str] = list(
             self._sat.split(
                 text,
@@ -274,8 +219,7 @@ class SaTSegmenter:
         )
         if "".join(segments) != text:
             raise ValueError(
-                "segments do not reconstruct the input; character offsets would "
-                "be wrong for every sentence after the first difference"
+                "segments do not reconstruct the input, so their offsets would be wrong"
             )
         return segments
 

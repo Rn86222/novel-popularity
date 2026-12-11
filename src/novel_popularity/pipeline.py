@@ -1,8 +1,4 @@
-"""Corpus -> preprocessed prose -> surprisal sequences.
-
-Each stage writes its output to disk and skips work already done, so a run
-interrupted partway through a few hundred novels resumes rather than restarts.
-"""
+"""Corpus draw -> preprocessed prose -> surprisal sequences, each stage cached on disk."""
 
 from __future__ import annotations
 
@@ -22,25 +18,14 @@ from .surprisal import HFSurprisalScorer, ScoredDocument, ScoringMetadata
 logger = logging.getLogger(__name__)
 
 MIN_CHAR_RETENTION = 0.5
-"""A text that loses half its characters to preprocessing is not a novel with
-front matter; it is a document the rule does not suit — a play, a poetry
-collection, a catalogue — and it is dropped visibly rather than quietly reshaped.
-
-No book in this corpus falls below it under either rule, so it guards against a
-document the corpus does not currently contain rather than filtering one out."""
+"""Below this share of characters kept, the preprocessing does not suit the text."""
 
 
 CORPUS_SEED = 20260817
-"""Seed for the corpus draw. Fixed and recorded so the sample is reproducible,
-and set once here rather than defaulted at the call site."""
 
 
 def corpus_run(source: Corpus, n_books: int, *, seed: int, date: str) -> Run:
-    """The run holding a draw of ``n_books`` from ``source`` under ``seed``.
-
-    The seed fixes which books are taken only together with how many were asked
-    for, so both are part of the settings.
-    """
+    """The run holding a draw of ``n_books`` from ``source`` under ``seed``."""
     return resolve_run(
         "corpus",
         {"corpus": source.label, "n_books": n_books, "seed": seed},
@@ -70,12 +55,7 @@ def build_corpus(
 
 
 def prose_run(preprocessing: str, *, corpus: str, date: str) -> Run:
-    """The run holding text from ``corpus`` reduced by this preprocessing.
-
-    Preprocessing depends on no model, so this is separate from the scoring run:
-    one preprocessing can be scored by several models without being redone. The
-    corpus is part of the settings because ids are only unique within a corpus.
-    """
+    """The run holding text from ``corpus`` reduced by this preprocessing."""
     return resolve_run(
         "prose",
         {"preprocessing": preprocessing, "corpus": corpus},
@@ -85,12 +65,7 @@ def prose_run(preprocessing: str, *, corpus: str, date: str) -> Run:
 
 
 def scoring_run(metadata: ScoringMetadata, *, prose_slug: str, date: str) -> Run:
-    """The run holding surprisal produced under these settings.
-
-    The settings are the scoring comparability key plus the prose directory that
-    was read, so what the sequences were computed from is recoverable from the
-    manifest rather than from memory.
-    """
+    """The run holding surprisal computed under these settings from ``prose_slug``."""
     settings: dict[str, object] = {
         "model_id": metadata.model_id,
         "model_revision": metadata.revision,
@@ -123,12 +98,11 @@ class Preprocessor(Protocol):
 
     @property
     def label(self) -> str:
-        """Names the rule. Part of the scoring comparability key, so changing it
-        forces a rescore."""
+        """Names the rule; part of the scoring comparability key."""
 
     @property
     def settings(self) -> dict[str, object]:
-        """Everything else needed to reproduce the text, stored beside it."""
+        """Everything else needed to reproduce the text."""
 
     def to_prose(self, raw: str) -> Prose: ...
 
@@ -142,8 +116,7 @@ class StoredProse:
     text: str
     sentence_ends: tuple[int, ...]
     retention: float
-    """Share of the raw characters kept. Below :data:`MIN_CHAR_RETENTION` the book
-    is not scored: the preprocessing does not suit the document."""
+    """Share of the raw characters kept."""
     settings: dict[str, object]
 
     def save(self, path: Path) -> None:
@@ -182,15 +155,7 @@ def prepare_prose(
     source: Corpus,
     force: bool = False,
 ) -> int:
-    """Write the text that will be scored, one file per book. Returns how many.
-
-    Its own stage rather than a step inside scoring, because sentence
-    segmentation needs a GPU and hours over this corpus: an interrupted pass
-    resumes, and scoring never re-runs it.
-
-    ``corpus`` is the sampled table; ``source`` is what the raw text is read
-    from, and must be the same collection that table was drawn from.
-    """
+    """Write the preprocessed text of each book in ``corpus``. Returns how many."""
     if run.settings.get("preprocessing") != preprocessor.label:
         raise ValueError(
             f"run {run.slug} holds {run.settings.get('preprocessing')!r} but the "
@@ -214,14 +179,12 @@ def prepare_prose(
     for text_id in tqdm(pending, desc="preprocessing", unit="book"):
         raw = texts.get(text_id)
         if not raw:
-            # Counted out and logged rather than standing in as an empty document.
             logger.warning("%d is not in the corpus snapshot", text_id)
             continue
         prose = preprocessor.to_prose(raw)
         retention = len(prose.text) / len(raw)
         if not prose.text:
-            # Not written: an empty file caches nothing, and writing it would make
-            # the next pass a no-op, so the failure below would be reported once.
+            # Not written, so the next pass retries it and reports it again.
             empty += 1
             continue
         if retention < MIN_CHAR_RETENTION:
@@ -241,11 +204,7 @@ def prepare_prose(
 
 
 def _report_retention(starved: list[float], empty: int, written: int, label: str) -> None:
-    """Say here, at the stage that produced it, how much text the rule kept.
-
-    :data:`MIN_CHAR_RETENTION` is enforced at scoring time, book by book, hours
-    later. Too late to learn that the rule does not fit the corpus at all.
-    """
+    """Warn about books that lost too much text; raise if every book lost all of it."""
     if starved:
         logger.warning(
             "%d of %d books keep less than %.0f%% of their characters as prose under "
@@ -259,11 +218,8 @@ def _report_retention(starved: list[float], empty: int, written: int, label: str
         logger.warning("%d books reduced to no prose at all under %r", empty, label)
     if empty and not written:
         raise ValueError(
-            f"{label!r} reduced every one of {empty} books to nothing, so there is no "
-            "text to score. A rule that keeps no prose from an entire corpus is not "
-            "selecting against those books; it does not fit them. The usual cause is "
-            "a writing system whose words the rule cannot count, which leaves every "
-            "paragraph looking like a heading — see MIN_UNIT_CHARS"
+            f"{label!r} reduced every one of {empty} books to nothing. The usual cause "
+            "is a writing system whose words the rule cannot count; see MIN_UNIT_CHARS"
         )
 
 
@@ -275,14 +231,7 @@ def score_corpus(
     *,
     force: bool = False,
 ) -> int:
-    """Score every book from its preprocessed text, caching one ``.npz`` per book.
-
-    Returns how many books hold a sequence afterwards. Books already scored under a
-    *different* model or window geometry are rescored rather than reused: pooling
-    sequences across settings would compare quantities that are not on the same
-    scale. The text comes from :func:`prepare_prose`, under the preprocessing the
-    scorer records, so scoring cannot silently read text reduced by a different rule.
-    """
+    """Compute surprisal for every book, one ``.npz`` each. Returns how many hold a sequence."""
     destination = ensure_dir(surprisal_dir(run.save()))
     source = prose.directory
     scored = 0
@@ -301,7 +250,7 @@ def score_corpus(
 
 
 def _needs_scoring(path: Path, scorer: HFSurprisalScorer, *, force: bool) -> bool:
-    """Whether this book must be scored, rather than read from cache."""
+    """Whether the cache is missing, unreadable or from different settings."""
     if force or not path.exists():
         return True
     try:
@@ -334,8 +283,7 @@ def _load_or_score(
     if stored.label != scorer.metadata.preprocessing:
         raise ValueError(
             f"{prose_path} holds text preprocessed as {stored.label!r}, but the "
-            f"scorer records {scorer.metadata.preprocessing!r}; every token would "
-            "be scored under a label that does not describe it"
+            f"scorer records {scorer.metadata.preprocessing!r}"
         )
     if stored.retention < MIN_CHAR_RETENTION:
         logger.warning(

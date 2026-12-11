@@ -90,8 +90,7 @@ def test_unmatched_candidates_are_dropped_not_guessed() -> None:
 
 
 def test_two_digitisations_of_one_work_collapse_to_a_single_row() -> None:
-    # Gutenberg holds several scans of the same novel. Kept apart, each would
-    # contribute the same popularity value as an independent observation.
+    # Several scans of one novel must not count as separate books.
     candidates = pd.DataFrame(
         {
             "title": ["Emma", "Emma (Illustrated)"],
@@ -128,13 +127,10 @@ def test_the_same_title_by_a_different_author_does_not_match() -> None:
 @pytest.mark.parametrize(
     ("gutenberg", "goodreads"),
     [
-        # NFKD splits the accent off its letter, and the accent is not a word
-        # character: without folding, both keys become "gur".
+        # Without folding, the accent becomes a space and the key "gur".
         ("Ségur, Sophie, comtesse de", "Sophie Ségur"),
         ("Ségur, Sophie, comtesse de", "Sophie Segur"),
         ("Bronte, Charlotte", "Charlotte Brontë"),
-        # Only the comma-less spelling carries the suffix into the surname rule,
-        # so the two sources disagree unless suffixes are dropped.
         ("Doe, John, Jr.", "John Doe Jr."),
         ("Holmes, Oliver Wendell, Jr.", "Oliver Wendell Holmes Jr"),
         ("Doe, John, III", "John Doe III"),
@@ -145,8 +141,7 @@ def test_accents_and_suffixes_do_not_split_the_surname(gutenberg: str, goodreads
 
 
 def test_a_name_that_is_only_a_suffix_keeps_it_rather_than_becoming_empty() -> None:
-    # Dropping the last token unconditionally would key this row on the empty
-    # string, which then collides with every other author whose name is missing.
+    # An empty key would collide with every author whose name is missing.
     assert normalize_author("Jr.") == "jr"
 
 
