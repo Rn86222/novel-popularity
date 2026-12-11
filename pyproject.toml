@@ -69,7 +69,7 @@ fmt = { chain = ["fmt:ruff-format", "fmt:ruff-fix-imports"] }
 "fmt:ruff-format" = "ruff format ."
 "fmt:ruff-fix-imports" = "ruff check --select I --fix ."
 lint = "ruff check ."
-typecheck = "mypy src tests scripts slides"
+typecheck = "mypy src tests scripts"
 test = "pytest"
 check = { chain = ["lint", "typecheck", "test"] }
 
@@ -82,10 +82,6 @@ packages = ["src/novel_popularity"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# archive/ is a record of analyses that have already been reported, kept so that
-# what was tried and did not work is not lost with the code (see CLAUDE.md). It
-# is not maintained and not on the reproduction path, so it is not linted.
-extend-exclude = ["archive"]
 
 [tool.ruff.lint]
 select = [
@@ -114,8 +110,6 @@ select = [
 "src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
 "tests/test_aozora.py" = ["RUF001", "RUF002"]
 "tests/test_sentences.py" = ["RUF001"]
-# スライドの図に載る文字列である。範囲のエンダッシュと乗算記号は誤入力ではなく組版。
-"slides/**" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"
