@@ -1,8 +1,8 @@
 # novel-popularity
 
-Goodreads の popularity と LLM token surprisal の temporal structure の関係を分析する研究リポジトリ。
+小説の本文から LLM で surprisal の系列を作り、それを分析する研究リポジトリ。
 
-**結果は [docs/GUTENBERG_REPORT.md](docs/GUTENBERG_REPORT.md)、実際に測って分かったことは [docs/FINDINGS.md](docs/FINDINGS.md) を参照すること。** 本ファイルは開発規約のみを扱う。
+**系列の作り方と根拠は [docs/PIPELINE.md](docs/PIPELINE.md)、実際に測って分かったことは [docs/FINDINGS.md](docs/FINDINGS.md) を参照すること。** 本ファイルは開発規約のみを扱う。
 
 FINDINGS.md は測定を日付順に追記し、過去の記載は撤回・訂正が必要な場合を除いて書き換えない。
 
@@ -20,13 +20,6 @@ FINDINGS.md は測定を日付順に追記し、過去の記載は撤回・訂�
 ## ディレクトリ構成
 
 構成の一覧は [README.md](README.md) にある。以下は、そこを見ても分からない規約である。
-
-`scripts/` には現に使う分析を置き、使わなくなったものを `archive/` へ移す。
-
-`archive/` は `rye run check` の対象外である（ruff / mypy / pytest のいずれも参照しない）。
-答えの出た問いを、コードごと失わないために残してある。**新しい分析をここに書かないこと。**
-退避したものを再び使う際は `src/` と `scripts/` へ戻し、check の対象に含める。
-索引は [archive/README.md](archive/README.md)。
 
 `data/` と `outputs/` は `.gitignore` 済み。データセット本体・LLM の重み・生成した surprisal 系列はコミットしない。
 

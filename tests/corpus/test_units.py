@@ -1,0 +1,39 @@
+"""Unit length in words, or in characters for Japanese."""
+
+import pytest
+
+from novel_popularity.corpus.units import long_enough, spaces_words
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Down the Rabbit-Hole", "the quick brown fox", "1842", "x", ""],
+)
+def test_latin_text_is_spaced(text: str) -> None:
+    assert spaces_words(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["吾輩は猫である", "一", "どこで生れたか頓と見当がつかぬ", "彼は Python を書いた"],
+)
+def test_japanese_text_is_not(text: str) -> None:
+    assert not spaces_words(text)
+
+
+def test_a_latin_word_does_not_make_a_japanese_sentence_spaced() -> None:
+    assert not spaces_words("　彼は Python で書いた。")
+
+
+def test_english_units_are_still_measured_in_words() -> None:
+    assert long_enough("one two three four five", min_words=5)
+    assert not long_enough("one two three four", min_words=5)
+
+
+def test_a_japanese_paragraph_is_measured_in_characters() -> None:
+    # One item under .split().
+    assert long_enough("どこで生れたか頓と見当がつかぬ", min_words=5)
+
+
+def test_a_chapter_numeral_is_not_long_enough() -> None:
+    assert not long_enough("十三", min_words=5)

@@ -13,14 +13,10 @@ dependencies = [
     "transformers>=5.15.0",
     "accelerate>=1.14.0",
     "numpy>=2.5.2",
-    "scipy>=1.18.0",
     "pandas>=3.0.5",
-    "statsmodels>=0.14.6",
-    "matplotlib>=3.11.1",
     "requests>=2.34.2",
     "tqdm>=4.70.0",
     "pyarrow>=25.0.1",
-    "pywavelets>=1.9.0",
     "datasets>=5.0.1",
     "wtpsplit>=2.2.1",
     # Nothing here calls torchvision. It is present because transformers 5
@@ -31,7 +27,6 @@ dependencies = [
     # alternative is a global constraint that wtpsplit must be imported first,
     # which nothing in the source can enforce. 7.5 MB against that.
     "torchvision==0.28.0+cu126",
-    "openpyxl>=3.1.5",
 ]
 readme = "README.md"
 requires-python = ">= 3.12"
@@ -60,7 +55,6 @@ dev-dependencies = [
     "pytest>=8.4.0",
     "pandas-stubs>=3.0.5.260730",
     "types-tqdm>=4.70.0.20260805",
-    "scipy-stubs>=1.18.0.1",
     "types-requests>=2.33.0.20260712",
 ]
 
@@ -69,7 +63,7 @@ fmt = { chain = ["fmt:ruff-format", "fmt:ruff-fix-imports"] }
 "fmt:ruff-format" = "ruff format ."
 "fmt:ruff-fix-imports" = "ruff check --select I --fix ."
 lint = "ruff check ."
-typecheck = "mypy src tests scripts slides"
+typecheck = "mypy src tests scripts"
 test = "pytest"
 check = { chain = ["lint", "typecheck", "test"] }
 
@@ -82,10 +76,6 @@ packages = ["src/novel_popularity"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# archive/ is a record of analyses that have already been reported, kept so that
-# what was tried and did not work is not lost with the code (see CLAUDE.md). It
-# is not maintained and not on the reproduction path, so it is not linted.
-extend-exclude = ["archive"]
 
 [tool.ruff.lint]
 select = [
@@ -110,12 +100,13 @@ select = [
 "tests/**" = ["ARG"]
 # RUF001-003 は半角と紛らわしい全角文字の混入を止める規則である。以下は全角の
 # 句読点と日本語の本文そのものを扱うので、混入ではなく対象そのものである。
-"src/novel_popularity/aozora.py" = ["RUF001", "RUF002"]
+"src/novel_popularity/corpus/aozora.py" = ["RUF001", "RUF002"]
 "src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
-"tests/test_aozora.py" = ["RUF001", "RUF002"]
-"tests/test_sentences.py" = ["RUF001"]
-# スライドの図に載る文字列である。範囲のエンダッシュと乗算記号は誤入力ではなく組版。
-"slides/**" = ["RUF001"]
+"tests/corpus/test_aozora.py" = ["RUF001", "RUF002"]
+"tests/popularity/test_aozora.py" = ["RUF001", "RUF002"]
+"tests/corpus/aozora_catalogue.py" = ["RUF001", "RUF002"]
+"src/novel_popularity/popularity/aozora.py" = ["RUF001", "RUF002"]
+"tests/corpus/test_sentences.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -125,7 +116,7 @@ warn_unreachable = true
 # 型スタブを持たないライブラリのみ、ここに module を列挙して個別に許容する。
 # 全体を ignore_missing_imports で潰さないこと。
 [[tool.mypy.overrides]]
-module = ["statsmodels.*", "pywt", "datasets", "wtpsplit"]
+module = ["datasets", "wtpsplit"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

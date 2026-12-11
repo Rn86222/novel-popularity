@@ -13,16 +13,11 @@ import numpy.typing as npt
 
 @dataclass(frozen=True)
 class ScoringMetadata:
-    """Everything needed to reproduce a surprisal sequence, and to refuse to mix
-    sequences that are not comparable.
-
-    Surprisal values depend on the model, the quantisation, and the windowing
-    scheme, so aggregating across differing settings is a silent correctness bug.
-    """
+    """Everything needed to reproduce a surprisal sequence."""
 
     model_id: str
     revision: str
-    """Resolved commit SHA, not a branch name: branches move."""
+    """Commit SHA, not a branch name."""
     tokenizer_id: str
     dtype: str
     device: str
@@ -32,9 +27,7 @@ class ScoringMetadata:
     transformers_version: str
     torch_version: str
     preprocessing: str = "none"
-    """How the text was reduced to prose before scoring. Part of the
-    comparability key: the same model and window over differently preprocessed
-    text produces different values at every token, so the two must never pool."""
+    """Label of the preprocessing the text went through."""
 
     def comparability_key(self) -> tuple[str, ...]:
         """Fields that must agree before two sequences may be pooled."""
@@ -51,13 +44,7 @@ class ScoringMetadata:
 
 @dataclass(frozen=True)
 class ScoredDocument:
-    """Token-level surprisal for one document.
-
-    ``surprisal`` is in **nats** and aligned element-wise with ``token_ids``.
-    Position 0 holds NaN: the first token has no preceding context, so its
-    surprisal is undefined under a causal model. Keeping the slot preserves
-    alignment with the token sequence.
-    """
+    """Surprisal in nats, aligned with ``token_ids``; position 0 is NaN."""
 
     token_ids: npt.NDArray[np.int32]
     surprisal: npt.NDArray[np.float32]
@@ -86,11 +73,7 @@ class ScoredDocument:
         return self.surprisal[1:]
 
     def save(self, path: Path) -> None:
-        """Persist as a single ``.npz``, metadata included.
-
-        The metadata travels with the array by construction, so an analysis
-        cannot silently read a sequence without knowing how it was produced.
-        """
+        """Save as one ``.npz`` with the metadata."""
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             path,

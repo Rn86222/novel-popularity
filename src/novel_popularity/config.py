@@ -1,9 +1,4 @@
-"""Filesystem locations, resolved from the environment.
-
-Datasets, model weights and surprisal sequences are large enough that where they
-live is the operator's choice, so every path is overridable and falls back to the
-source tree only when nothing is set.
-"""
+"""Data and output locations from the environment, and run directories named by their settings."""
 
 from __future__ import annotations
 
@@ -33,7 +28,7 @@ def data_dir() -> Path:
 
 
 def output_dir() -> Path:
-    """Outputs: surprisal sequences, feature tables, figures."""
+    """Outputs: corpus draws, preprocessed prose, surprisal sequences."""
     return _dir_from_env(OUTPUT_DIR_ENV, _REPO_ROOT / "outputs")
 
 
@@ -43,29 +38,18 @@ def ensure_dir(path: Path) -> Path:
 
 
 def today() -> str:
-    """Today, for naming a new run. Called by scripts, never by library code:
-    a run's date comes from its manifest once the directory exists."""
+    """Today, for naming a new run."""
     return datetime.date.today().isoformat()
 
 
 def slugify(value: str) -> str:
-    """Lowercase and path-safe. This names a directory, so it has to be stable."""
+    """Lowercase and path-safe."""
     return re.sub(r"[^a-z0-9.]+", "-", value.lower()).strip("-")
 
 
 @dataclass(frozen=True)
 class Run:
-    """One directory of outputs, named for the settings that produced them.
-
-    Outputs produced under different settings must not share a directory: a
-    rescore under new preprocessing overwrites the old sequences file by file,
-    after which the earlier results cannot be reproduced and nothing records that
-    they are gone.
-
-    ``settings`` is the whole set, written to the manifest and compared against it
-    when a run is resolved. ``name_parts`` is the subset that goes into the
-    directory name, chosen for legibility rather than completeness.
-    """
+    """One output directory per set of settings; ``name_parts`` go into its name."""
 
     kind: str
     date: str
@@ -100,8 +84,7 @@ class Run:
 
 
 def _normalise(settings: dict[str, object]) -> dict[str, object]:
-    """Settings as they survive JSON, so a manifest and live settings compare
-    like with like."""
+    """Settings as they survive a JSON round trip."""
     loaded: dict[str, object] = json.loads(json.dumps(settings, sort_keys=True))
     return loaded
 
@@ -109,12 +92,7 @@ def _normalise(settings: dict[str, object]) -> dict[str, object]:
 def resolve_run(
     kind: str, settings: dict[str, object], name_parts: tuple[str, ...], *, date: str
 ) -> Run:
-    """The run holding these settings, dated when it was first created.
-
-    Existing manifests are searched first, so the date in a directory name is the
-    date the run started and does not move when it is resumed or read. Only a
-    genuinely new set of settings gets a directory dated today.
-    """
+    """The existing run with these settings, or a new one dated ``date``."""
     wanted = _normalise(settings)
     root = output_dir() / kind
     for manifest_path in sorted(root.glob("*/manifest.json")):

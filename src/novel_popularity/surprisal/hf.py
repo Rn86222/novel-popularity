@@ -1,10 +1,4 @@
-"""Token-level surprisal from a Hugging Face causal LM.
-
-Surprisal is computed teacher-forced: one forward pass over existing text yields
-``-log P(x_t | x_<t)`` for every token in the window at once. This is why a
-generation API (Ollama and friends) cannot be used here — those return
-probabilities for tokens the model *produced*, not for tokens it was *given*.
-"""
+"""Token-level surprisal ``-log P(x_t | x_<t)`` from a Hugging Face causal LM."""
 
 from __future__ import annotations
 
@@ -30,27 +24,14 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WINDOW_SIZE: Final = 4096
 DEFAULT_CONTEXT_PREFIX: Final = 2048
-"""Half the window spent on context, following the standard strided sliding-window
-recipe. A stated approximation, not a solved problem: the smaller the stride the
-closer the result comes to the true autoregressive decomposition, without limit,
-so this value was fixed by measuring the residual drift rather than derived."""
+"""Measured with Qwen3-1.7B-Base; see docs/PIPELINE.md."""
 
 _LOGIT_SLICE: Final = 512
-"""Positions per log-softmax step.
-
-The vocabulary is large enough (~150k for Qwen3) that materialising float32 log
-probabilities for a whole window at once costs several GB. Slicing keeps peak
-memory flat in the window size.
-"""
+"""Positions per log-softmax step, to bound memory with a large vocabulary."""
 
 
 class HFSurprisalScorer:
-    """Scores documents of arbitrary length with a fixed windowing scheme.
-
-    The instance is tied to one model *revision* and one windowing scheme; both
-    are recorded on every document it produces so that incomparable sequences
-    cannot be pooled by accident.
-    """
+    """Computes surprisal for documents of any length with one model revision and window."""
 
     def __init__(
         self,
@@ -61,13 +42,10 @@ class HFSurprisalScorer:
         dtype: torch.dtype = torch.bfloat16,
         window_size: int = DEFAULT_WINDOW_SIZE,
         context_prefix: int = DEFAULT_CONTEXT_PREFIX,
-        preprocessing: str = "paragraphs",
+        preprocessing: str,
     ) -> None:
         if context_prefix < 1:
-            raise ValueError(
-                "context_prefix must be at least 1; scoring a token with zero "
-                "context is the boundary artifact this windowing exists to avoid"
-            )
+            raise ValueError("context_prefix must be at least 1")
         if context_prefix >= window_size:
             raise ValueError(
                 f"context_prefix ({context_prefix}) must be smaller than "
@@ -148,11 +126,7 @@ class HFSurprisalScorer:
 def _gather_surprisal(
     logits: torch.Tensor, window_ids: torch.Tensor, *, lo: int, hi: int
 ) -> npt.NDArray[np.float32]:
-    """Pick out ``-log P`` of the observed tokens at local positions ``[lo, hi)``.
-
-    ``logits[i]`` is the distribution over the token at position ``i + 1``, so the
-    prediction for position ``j`` is read from row ``j - 1``.
-    """
+    """``-log P`` of the observed tokens at local positions ``[lo, hi)``."""
     if lo < 1:
         raise ValueError(f"cannot score local position {lo}: nothing precedes it")
 
@@ -167,11 +141,7 @@ def _gather_surprisal(
 
 
 def _resolve_revision(model_id: str, revision: str) -> str:
-    """Pin a branch name to the commit it currently points at.
-
-    Recording ``main`` in output metadata would make results irreproducible the
-    moment the repository is updated.
-    """
+    """The commit a branch name currently points at."""
     sha = model_info(model_id, revision=revision).sha
     if sha is None:
         raise RuntimeError(f"could not resolve revision {revision!r} of {model_id}")

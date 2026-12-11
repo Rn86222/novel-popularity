@@ -1,9 +1,4 @@
-"""A run's directory is its identity: two sets of settings must never share one.
-
-Before runs existed, ``outputs/surprisal/`` was a single directory, so rescoring
-under new preprocessing overwrote the sequences the report was built from, file by
-file, with nothing recording that they were gone.
-"""
+"""Two sets of settings must never share a run directory."""
 
 from __future__ import annotations
 
@@ -26,10 +21,6 @@ def make(settings: dict[str, object], *, date: str) -> Run:
 
 
 class TestSlug:
-    def test_the_date_leads_and_the_parts_follow(self) -> None:
-        run = Run("scores", "2026-08-22", ("Qwen3-1.7B-Base-ea980cb", "w4096-c2048"), {})
-        assert run.slug == "2026-08-22_qwen3-1.7b-base-ea980cb_w4096-c2048"
-
     @pytest.mark.parametrize(
         ("value", "expected"),
         [
@@ -64,16 +55,3 @@ class TestResolve:
             "date": "2026-08-22",
             "settings": {"model": "a", "window_size": 4096},
         }
-
-    def test_saving_twice_does_not_rewrite_the_manifest(self) -> None:
-        run = make({"model": "a"}, date="2026-08-18").save()
-        stamp = run.manifest_path.stat().st_mtime_ns
-        run.save()
-        assert run.manifest_path.stat().st_mtime_ns == stamp
-
-    def test_an_unreadable_manifest_does_not_stop_resolution(self) -> None:
-        run = make({"model": "a"}, date="2026-08-18").save()
-        run.manifest_path.write_text("not json")
-        # Falls through to a fresh directory rather than raising: a corrupt
-        # manifest must not make the pipeline unrunnable.
-        assert make({"model": "a"}, date="2026-08-22").date == "2026-08-22"

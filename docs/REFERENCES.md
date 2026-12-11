@@ -22,7 +22,7 @@
     - **読者評価**（Books3）: mean novelty との相関は **r = −0.002**、事実上ゼロ。n は報告されていない。
     - **ダウンロード数**（PG19、人気の代理）: circuitousness との相関は **r = +0.406** と正。ただし著者自身が作品長による交絡を指摘し（長い本は機械的に circuitousness が高くなり、かつダウンロードも多い）、段落数を統制すると偏相関は "drops substantially" と述べている。**統制後の値は報告されていない。**
   - **したがって「この種の測度は予測しない」という一括りの否定的結果ではない。** 否定的なのは評価（rating の高さ）の側であり、人気（読者規模）の側では統制前の正の相関が報告されている。本研究は評価の高さと読者規模を別の outcome として扱う。
-  - 作品長の交絡は本研究が実測したもの（[FINDINGS.md](FINDINGS.md#2026-08-18-multiscale-特徴量が作品長を測っていた欠陥と修正)）と同じであり、同じ交絡である。
+  - 作品長の交絡は本研究でも実測した（タグ `v0-gutenberg-report` の `docs/FINDINGS.md` 2026-08-18）。
   - 前処理は空行区切りの段落分割と5語未満の破棄。本研究は当初これに倣ったが、現在は文境界を SaT で決めている（下記「コーパスと前処理」）。
 
 - Fudolig, Alshaabi, Cramer, Danforth & Dodds (2023), "A decomposition of book structure through ousiometric fluctuations in cumulative word-time", Humanities and Social Sciences Communications（arXiv 2208.09496）
@@ -47,7 +47,7 @@
 
 - Oh & Schuler (2023), "Why Does Surprisal From Larger Transformer-Based Language Models Provide a Poorer Fit to Human Reading Times?", TACL 11: 336-350
   - 大きいモデルの surprisal は human reading time を**より悪く**予測する（inverse scaling）。原因は大モデルが稀語・固有名詞をうまく予測してしまうこと。
-  - 本研究は `Qwen3-1.7B-Base` を使う。規模の比較は行っていない。
+  - 本研究はこれまで `Qwen3-1.7B-Base` を使った。規模の比較は行っていない。
 
 - Oh & Schuler (2023), "Transformer-Based Language Model Surprisal Predicts Human Reading Times Best with About Two Billion Training Tokens", Findings of EMNLP 2023
 
@@ -79,28 +79,6 @@ Goodreads の popularity と、小説全体にわたる LLM surprisal の時間�
 ### surprisal
 
 - **surprisal を予測困難性の指標として使うこと**: Hale (2001), "A Probabilistic Earley Parser as a Psycholinguistic Model", NAACL 2001; Levy (2008), "Expectation-based syntactic comprehension", Cognition 106(3): 1126–1177。
-- **窓分割**（`surprisal/chunking.py`）: strided sliding-window は Hugging Face の perplexity ドキュメントが載せる慣行であり、査読文献ではない。窓と context_prefix の値は実測で決めたもので、出典は無い（`surprisal/hf.py`）。
+- **窓分割**（`surprisal/chunking.py`）: strided sliding-window は Hugging Face の perplexity ドキュメントが載せる慣行であり、査読文献ではない。窓と context_prefix の値は実測で決めたもので、出典は無い（[PIPELINE.md](PIPELINE.md)）。
 - **言語モデル**: Qwen Team (2025), "Qwen3 Technical Report"（arXiv 2505.09388）。全サイズが約36兆トークンで学習という記述の出典。
 - **モデル規模が測定に効くこと**: 上記 Oh & Schuler (2023) の2本。
-
-### 特徴量
-
-- **DFA**（`features/multiscale.py`）: Peng, Buldyrev, Havlin, Simons, Stanley & Goldberger (1994), "Mosaic organization of DNA nucleotides", Physical Review E 49(2): 1685–1689。
-  crossover の検出と定量には標準手順があり、Kantelhardt, Koscielny-Bunde, Rego, Havlin & Bunde (2001), "Detecting long-range correlations with detrended fluctuation analysis", Physica A 295(3): 441–454 が与える。`dfa_crossover` はこの手順に沿っていない。
-- **burstiness**（`features/temporal.py`）: Goh & Barabási (2008), "Burstiness and memory in complex systems", EPL 81(4): 48002。原著は inter-event time に対する量であり、値の系列に当てた本実装は順序不変である（コードに明記済み）。
-- **ウェーブレット**（`features/multiscale.py`）: `morl` は PyWavelets（Lee, Gommers, Waselewski, Wohlfahrt & O'Leary (2019), Journal of Open Source Software 4(36): 1237）の Morlet。連続ウェーブレット解析の手引きは Torrence & Compo (1998), "A Practical Guide to Wavelet Analysis", Bulletin of the American Meteorological Society 79(1): 61–78。
-- **パワースペクトル**（`features/spectral.py`）: Welch (1967), "The use of fast Fourier transform for the estimation of power spectra", IEEE Transactions on Audio and Electroacoustics 15(2): 70–73（`scipy.signal.welch`）。spectral entropy は正規化スペクトルの Shannon entropy。
-- **contour**（`features/contour.py`）: **出典は無い。** 形状記述子10個は本リポジトリの設計。物語全体を1本の曲線に還元しない方針の根拠は Mıhcı (2026)（上記）。物語の形を少数の型に分類する系譜は Reagan, Mitchell, Kiley, Danforth & Dodds (2016), "The emotional arcs of stories are dominated by six basic shapes", EPJ Data Science 5: 31 にあるが、実装はこれに準拠していない。
-- **UID**（`archive/src/novel_popularity/features/uid.py`）: Levy & Jaeger (2007), "Speakers optimize information density through syntactic reduction", NIPS 19: 849–856。超線形コストの指数 1.25 は Meister, Pimentel, Haller, Jäger, Cotterell & Levy (2021), "Revisiting the Uniform Information Density Hypothesis", EMNLP 2021 が検定した値の一つであり（同論文は読解時間が弱い超線形と整合すると報告）、そこで最適と決められた値ではない。
-- **`*_excess`（シャッフル系列との差）**: **出典は無い。** 本リポジトリの設計。
-
-### 統計
-
-- **リッジ回帰**（`prediction.py`）: Hoerl & Kennard (1970), "Ridge Regression: Biased Estimation for Nonorthogonal Problems", Technometrics 12(1): 55–67。
-- **入れ子交差検証**（学習フォールド内で罰則を選ぶ形）: Cawley & Talbot (2010), "On Over-fitting in Model Selection and Subsequent Selection Bias in Performance Evaluation", JMLR 11: 2079–2107。
-- **ブートストラップ**: Efron (1979), "Bootstrap Methods: Another Look at the Jackknife", Annals of Statistics 7(1): 1–26。実装は著者を再標本化する cluster bootstrap の percentile 区間。
-- **評価の縮小推定**（`shrinkage.py`）: 経験ベイズ、Efron & Morris (1975), "Data Analysis Using Stein's Estimator and its Generalizations", JASA 70(350): 311–319。分散成分を `1/n` への回帰で同定する部分は本リポジトリの実装であり、この論文の手続きそのものではない。
-- **BH-FDR**（`archive/src/novel_popularity/analysis.py`）: Benjamini & Hochberg (1995), "Controlling the False Discovery Rate: A Practical and Powerful Approach to Multiple Testing", JRSS-B 57(1): 289–300。
-- **HC3**: MacKinnon & White (1985), "Some heteroskedasticity-consistent covariance matrix estimators with improved finite sample properties", Journal of Econometrics 29(3): 305–325。小標本で HC3 を推すのは Long & Ervin (2000), "Using Heteroscedasticity Consistent Standard Errors in the Linear Regression Model", The American Statistician 54(3): 217–224。不等分散の検定は Breusch & Pagan (1979), Econometrica 47(5): 1287–1294。
-- **著者単位の分割とフォールドへの割り当て手順**: **出典は無い。** 本リポジトリの設計。
-
