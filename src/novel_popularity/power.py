@@ -23,6 +23,7 @@ from .prediction import (
     Matrix,
     Vector,
     compare_feature_sets,
+    fold_units,
     grouped_folds,
     out_of_fold_predictions,
 )
@@ -111,6 +112,7 @@ def detectable_gain(
     outcome: str,
     block_columns: list[str] | None = None,
     group_column: str = "author_id",
+    fold_column: str | None = None,
     gains: tuple[float, ...] = DEFAULT_GAINS,
     n_repeats: int = DEFAULT_N_REPEATS,
     n_folds: int = DEFAULT_N_FOLDS,
@@ -130,12 +132,13 @@ def detectable_gain(
     estimate the coefficients from the training part, and pays for it.
     """
     columns = [*baseline_columns, *(block_columns or [])]
-    data = frame[[*columns, outcome, group_column]].dropna().reset_index(drop=True)
+    extra = [fold_column] if fold_column is not None else []
+    data = frame[[*columns, outcome, group_column, *extra]].dropna().reset_index(drop=True)
     groups = pd.factorize(data[group_column])[0].astype(np.int64)
     target = data[outcome].to_numpy(dtype=np.float64)
     baseline = data[baseline_columns].to_numpy(dtype=np.float64)
 
-    folds = grouped_folds(groups, n_folds, seed)
+    folds = grouped_folds(fold_units(data, groups, fold_column), n_folds, seed)
     fitted = out_of_fold_predictions(baseline, target, groups, folds, seed=seed)
     residual = target - fitted
     unexplained = float(np.var(residual) / np.var(target))
@@ -172,6 +175,7 @@ def detectable_gain(
                 sets,
                 outcome=planted_outcome,
                 group_column=group_column,
+                fold_column=fold_column,
                 n_folds=n_folds,
                 n_bootstrap=n_bootstrap,
                 seed=repeat,

@@ -144,12 +144,24 @@ def _r_squared(outcome: Vector, prediction: Vector) -> float:
     return 1.0 - residual / total if total > 0 else float("nan")
 
 
+def fold_units(data: pd.DataFrame, groups: Index, fold_column: str | None) -> Index:
+    """What :func:`grouped_folds` keeps whole: the groups, or the fold column's values."""
+    if fold_column is None:
+        return groups
+    units = pd.factorize(data[fold_column])[0].astype(np.int64)
+    for group in np.unique(groups):
+        if np.unique(units[groups == group]).shape[0] > 1:
+            raise ValueError(f"a group spans several values of {fold_column!r}")
+    return units
+
+
 def compare_feature_sets(
     frame: pd.DataFrame,
     feature_sets: dict[str, list[str]],
     *,
     outcome: str = "log_ratings_count",
     group_column: str = "author_id",
+    fold_column: str | None = None,
     n_folds: int = DEFAULT_N_FOLDS,
     seed: int = 0,
     n_bootstrap: int = DEFAULT_N_BOOTSTRAP,
@@ -167,13 +179,19 @@ def compare_feature_sets(
     across their books is centred away. Centring leaks nothing across folds
     because a group is never split between them. Groups with one member are
     dropped.
+
+    ``fold_column``, when given, decides the folds while ``group_column`` still
+    decides what the interval resamples; each value of it must contain whole groups.
     """
+    if fold_column is not None and within_group:
+        raise ValueError("fold_column and within_group cannot be combined")
     columns = sorted({c for cols in feature_sets.values() for c in cols})
-    missing = [c for c in [*columns, outcome, group_column] if c not in frame.columns]
+    extra = [fold_column] if fold_column is not None else []
+    missing = [c for c in [*columns, outcome, group_column, *extra] if c not in frame.columns]
     if missing:
         raise KeyError(f"frame is missing {missing}")
 
-    data = frame[[*columns, outcome, group_column]].dropna()
+    data = frame[[*columns, outcome, group_column, *extra]].dropna()
     logger.info("%d of %d books have every column and a group", len(data), len(frame))
 
     numeric = [*columns, outcome]
@@ -192,7 +210,7 @@ def compare_feature_sets(
 
     groups = pd.factorize(data[group_column])[0].astype(np.int64)
     target = data[outcome].to_numpy(dtype=np.float64)
-    folds = grouped_folds(groups, n_folds, seed)
+    folds = grouped_folds(fold_units(data, groups, fold_column), n_folds, seed)
 
     predictions = {
         name: out_of_fold_predictions(

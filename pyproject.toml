@@ -31,6 +31,7 @@ dependencies = [
     # alternative is a global constraint that wtpsplit must be imported first,
     # which nothing in the source can enforce. 7.5 MB against that.
     "torchvision==0.28.0+cu126",
+    "openpyxl>=3.1.5",
 ]
 readme = "README.md"
 requires-python = ">= 3.12"
