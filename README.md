@@ -42,8 +42,8 @@ rye run check       # lint + typecheck + test
 rye run test -m gpu # 実モデルを使う統合テスト
 
 # surprisal の系列を作る（詳細は docs/PIPELINE.md）
-rye run python scripts/run_pilot.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
-rye run python scripts/run_pilot.py --corpus aozora --model <HF の id> --n-books 200
+rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
+rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200
 
 # Goodreads のダンプを取得する（人気の指標に使う場合）
 rye run python scripts/fetch_goodreads.py

@@ -4,7 +4,7 @@
 
 ## 流れ
 
-`scripts/run_pilot.py` が3段を順に行う。どの段も出力をディスクに残し、済んだ分を飛ばすので、途中で止まっても再開できる。
+`scripts/compute_surprisal.py` が3段を順に行う。どの段も出力をディスクに残し、済んだ分を飛ばすので、途中で止まっても再開できる。
 
 | 段 | 出力 | 実行ごとのディレクトリを分ける設定 |
 |---|---|---|
@@ -15,8 +15,8 @@
 各ディレクトリの `manifest.json` に設定一式が入る。設定が違う出力は別のディレクトリに入り、混ざらない。
 
 ```bash
-rye run python scripts/run_pilot.py --corpus gutenberg --model <HF の id> --n-books 200 --prose-only
-rye run python scripts/run_pilot.py --corpus gutenberg --model <HF の id> --n-books 200
+rye run python scripts/compute_surprisal.py --corpus gutenberg --model <HF の id> --n-books 200 --prose-only
+rye run python scripts/compute_surprisal.py --corpus gutenberg --model <HF の id> --n-books 200
 ```
 
 `--shard i --n-shards k` で GPU ごとに分担できる。

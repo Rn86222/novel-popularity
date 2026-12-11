@@ -1,6 +1,6 @@
 """Compute surprisal sequences: corpus, prose, surprisal.
 
-    rye run python scripts/run_pilot.py --corpus gutenberg --model <hf id> --n-books 200
+    rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --n-books 200
 
 Every stage caches to disk, so a run interrupted partway through a few hundred
 novels resumes rather than restarts. The output is one ``.npz`` per book under
