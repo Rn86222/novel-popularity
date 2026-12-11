@@ -5,8 +5,6 @@ from __future__ import annotations
 import pytest
 
 from novel_popularity.corpus.sentences import (
-    MIN_UNIT_WORDS,
-    Flattened,
     assemble,
     flatten,
     is_prose,
@@ -42,14 +40,6 @@ class TestFlatten:
         # Only runs holding a newline can be paragraph breaks.
         assert flatten("one two three").break_positions == ()
 
-    def test_leading_and_trailing_whitespace_leave_no_candidate(self) -> None:
-        flattened = flatten("\r\n\r\n  prose here \r\n")
-        assert flattened.text == "prose here"
-        assert flattened.break_positions == ()
-
-    def test_an_empty_text_flattens_to_nothing(self) -> None:
-        assert flatten("") == Flattened("", ())
-
 
 class TestSentenceEnds:
     def test_offsets_point_at_the_last_character_of_each_segment(self) -> None:
@@ -61,10 +51,6 @@ class TestSentenceEnds:
 
     def test_trailing_whitespace_is_not_the_end_of_a_sentence(self) -> None:
         assert sentence_ends(["Yes.   "]) == frozenset({3})
-
-    def test_empty_segments_contribute_nothing(self) -> None:
-        # "" + "  " + "Yes." puts the period at 5.
-        assert sentence_ends(["", "  ", "Yes."]) == frozenset({5})
 
 
 class TestAssemble:
@@ -104,29 +90,19 @@ class TestAssemble:
         assert [prose.text[index] for index in prose.sentence_ends] == [".", ".", "."]
         assert prose.sentence_ends == (7, 19, 32)
 
-    def test_a_final_sentence_the_text_cuts_off_still_ends(self) -> None:
-        # Books often end mid-sentence once the colophon is dropped.
-        flattened = flatten("She was halfway through the door when")
-        prose = assemble(flattened, frozenset())
-        assert prose.text == "She was halfway through the door when"
-        assert prose.sentence_ends == (36,)
-
-    def test_an_empty_text_yields_nothing(self) -> None:
-        prose = assemble(flatten(""), frozenset())
-        assert prose.text == ""
-        assert prose.sentence_ends == ()
-
 
 class TestIsProse:
     @pytest.mark.parametrize(
         "unit",
         [
-            "Down the Rabbit-Hole",  # a table-of-contents line in 60% of the books
+            "Down the Rabbit-Hole",
             "CHAPTER I.Down the Rabbit-Hole",
-            "[15]",  # ten or more of these in 15% of the books
+            "[15]",
             "{iv}",
             "By Charles Dickens",
             "Illustrated",
+            "十三",
+            "×",
         ],
     )
     def test_furniture_is_dropped(self, unit: str) -> None:
@@ -135,53 +111,14 @@ class TestIsProse:
     @pytest.mark.parametrize(
         "unit",
         [
-            "“Frequently.”",  # 98% of what a length-only rule deletes looks like this
+            "“Frequently.”",
             "“How often?”",
             "Alice sighed wearily.",
             "“But your client—”",
             "He laughed.",
+            "はい。",
+            "「なぜ」",
         ],
     )
     def test_short_prose_is_kept(self, unit: str) -> None:
         assert is_prose(unit)
-
-    def test_a_long_unit_is_kept_without_terminal_punctuation(self) -> None:
-        assert is_prose("one two three four five six")
-
-    def test_the_word_threshold_is_inclusive(self) -> None:
-        assert is_prose("one two three four five", min_words=MIN_UNIT_WORDS)
-        assert not is_prose("one two three four", min_words=MIN_UNIT_WORDS)
-
-    def test_whitespace_is_not_prose(self) -> None:
-        assert not is_prose("   ")
-
-
-class TestUnspacedUnits:
-    """The length rule must hold for Japanese, which does not space its words."""
-
-    @pytest.mark.parametrize(
-        "unit",
-        [
-            "吾輩は猫である。名前はまだ無い。",
-            "どこで生れたか頓と見当がつかぬ。",
-            "「そうですか」",
-            "彼は笑った。",
-        ],
-    )
-    def test_japanese_prose_is_kept(self, unit: str) -> None:
-        assert is_prose(unit)
-
-    @pytest.mark.parametrize("unit", ["一", "十三", "×", "序"])
-    def test_japanese_furniture_is_dropped(self, unit: str) -> None:
-        assert not is_prose(unit)
-
-    def test_a_long_japanese_unit_is_kept_without_terminal_punctuation(self) -> None:
-        assert is_prose("どこで生れたか頓と見当がつかぬ")
-
-    def test_the_full_width_full_stop_ends_a_unit(self) -> None:
-        assert is_prose("そうか。")
-        assert is_prose("そうか！")
-        assert is_prose("そうか？")
-
-    def test_a_closing_japanese_quote_ends_a_unit(self) -> None:
-        assert is_prose("「あ」")

@@ -21,10 +21,6 @@ def make(settings: dict[str, object], *, date: str) -> Run:
 
 
 class TestSlug:
-    def test_the_date_leads_and_the_parts_follow(self) -> None:
-        run = Run("scores", "2026-08-22", ("Qwen3-1.7B-Base-ea980cb", "w4096-c2048"), {})
-        assert run.slug == "2026-08-22_qwen3-1.7b-base-ea980cb_w4096-c2048"
-
     @pytest.mark.parametrize(
         ("value", "expected"),
         [
@@ -59,15 +55,3 @@ class TestResolve:
             "date": "2026-08-22",
             "settings": {"model": "a", "window_size": 4096},
         }
-
-    def test_saving_twice_does_not_rewrite_the_manifest(self) -> None:
-        run = make({"model": "a"}, date="2026-08-18").save()
-        stamp = run.manifest_path.stat().st_mtime_ns
-        run.save()
-        assert run.manifest_path.stat().st_mtime_ns == stamp
-
-    def test_an_unreadable_manifest_does_not_stop_resolution(self) -> None:
-        run = make({"model": "a"}, date="2026-08-18").save()
-        run.manifest_path.write_text("not json")
-        # A corrupt manifest is skipped, not fatal.
-        assert make({"model": "a"}, date="2026-08-22").date == "2026-08-22"

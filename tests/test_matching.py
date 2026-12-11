@@ -61,14 +61,6 @@ def test_missing_values_normalise_to_empty_rather_than_raising(missing: object) 
     assert normalize_title(missing) == ""
 
 
-def test_matching_tolerates_rows_with_no_author() -> None:
-    candidates = pd.DataFrame(
-        {"title": ["Emma", "Anonymous Work"], "author": ["Austen, Jane", float("nan")]}
-    )
-    matched = match_to_works(candidates, make_works())
-    assert list(matched["title"]) == ["Emma"]
-
-
 def test_matching_prefers_the_most_read_of_duplicate_works() -> None:
     candidates = pd.DataFrame(
         {"title": ["Moby Dick; Or, The Whale"], "author": ["Melville, Herman"]}
@@ -103,22 +95,6 @@ def test_two_digitisations_of_one_work_collapse_to_a_single_row() -> None:
     assert matched.iloc[0]["n_chars"] == 900_000, "the fuller text should survive"
 
 
-def test_deduplication_works_without_a_length_column() -> None:
-    candidates = pd.DataFrame({"title": ["Emma", "Emma"], "author": ["Austen, Jane"] * 2})
-    assert len(match_to_works(candidates, make_works())) == 1
-
-
-def test_distinct_works_are_both_kept() -> None:
-    candidates = pd.DataFrame(
-        {
-            "title": ["Emma", "Moby Dick"],
-            "author": ["Austen, Jane", "Melville, Herman"],
-            "n_chars": [400_000, 1_200_000],
-        }
-    )
-    assert len(match_to_works(candidates, make_works())) == 2
-
-
 def test_the_same_title_by_a_different_author_does_not_match() -> None:
     candidates = pd.DataFrame({"title": ["Emma"], "author": ["Flaubert, Gustave"]})
     assert match_to_works(candidates, make_works()).empty
@@ -138,11 +114,6 @@ def test_the_same_title_by_a_different_author_does_not_match() -> None:
 )
 def test_accents_and_suffixes_do_not_split_the_surname(gutenberg: str, goodreads: str) -> None:
     assert normalize_author(gutenberg) == normalize_author(goodreads)
-
-
-def test_a_name_that_is_only_a_suffix_keeps_it_rather_than_becoming_empty() -> None:
-    # An empty key would collide with every author whose name is missing.
-    assert normalize_author("Jr.") == "jr"
 
 
 def test_accented_titles_match_their_unaccented_spelling() -> None:

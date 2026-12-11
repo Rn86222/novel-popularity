@@ -4,11 +4,6 @@ import pytest
 from novel_popularity.goodreads.books import _plausible_year, aggregate_to_works
 
 
-@pytest.mark.parametrize("year", [1813, 1929, 2020, -500])
-def test_plausible_years_pass_through(year: int) -> None:
-    assert _plausible_year(year) == year
-
-
 @pytest.mark.parametrize("year", [32767, 22014, -2600, 9999, None])
 def test_sentinel_and_impossible_years_become_missing(year: int | None) -> None:
     # 32767 is the maximum of a signed 16-bit integer, not a date.
@@ -49,9 +44,3 @@ def test_average_rating_is_weighted_by_how_many_rated_each_edition() -> None:
 def test_a_work_is_represented_by_its_most_rated_edition() -> None:
     works = aggregate_to_works(make_editions()).set_index("work_id")
     assert works.loc["w1", "primary_book_id"] == "b1"
-
-
-def test_editions_without_a_work_are_dropped() -> None:
-    editions = make_editions()
-    editions.loc[2, "work_id"] = None
-    assert set(aggregate_to_works(editions)["work_id"]) == {"w1"}

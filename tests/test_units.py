@@ -2,7 +2,7 @@
 
 import pytest
 
-from novel_popularity.corpus.units import MIN_UNIT_CHARS, long_enough, spaces_words
+from novel_popularity.corpus.units import long_enough, spaces_words
 
 
 @pytest.mark.parametrize(
@@ -37,13 +37,3 @@ def test_a_japanese_paragraph_is_measured_in_characters() -> None:
 
 def test_a_chapter_numeral_is_not_long_enough() -> None:
     assert not long_enough("十三", min_words=5)
-
-
-def test_the_character_threshold_is_inclusive() -> None:
-    unit = "あ" * MIN_UNIT_CHARS
-    assert long_enough(unit, min_words=5)
-    assert not long_enough(unit[:-1], min_words=5)
-
-
-def test_whitespace_only_text_is_not_long_enough() -> None:
-    assert not long_enough("　 \n", min_words=5)

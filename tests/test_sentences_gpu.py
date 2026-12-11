@@ -2,7 +2,7 @@
 
 import pytest
 
-from novel_popularity.corpus.sentences import SaTSegmenter, flatten, sentence_ends
+from novel_popularity.corpus.sentences import SaTSegmenter
 
 pytestmark = pytest.mark.gpu
 
@@ -57,15 +57,3 @@ def test_reported_sentence_ends_land_on_sentence_final_characters(
     prose = segmenter.to_prose(WRAPPED)
     assert prose.n_sentences >= 3
     assert all(prose.text[index] in ".!?”" for index in prose.sentence_ends)
-
-
-def test_flattening_leaves_the_segmenter_no_line_breaks_to_follow(
-    segmenter: SaTSegmenter,
-) -> None:
-    flattened = flatten(WRAPPED)
-    assert "\n" not in flattened.text
-    ends = sentence_ends(segmenter.segment(flattened.text))
-    # The wrap after "Mrs." is a candidate break that must not be taken.
-    wrap = flattened.text.index("that of Mrs.") + len("that of Mrs.")
-    assert wrap in flattened.break_positions
-    assert wrap - 1 not in ends

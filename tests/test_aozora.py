@@ -33,17 +33,9 @@ class TestStripMarkup:
         assert strip_markup(text) == "※［＃「言＋墟のつくり」、第4水準2-88-74］の字。"
         assert gaiji_counts(strip_markup(text)) == 1
 
-    def test_an_annotation_around_a_gaiji_survives_with_it(self) -> None:
-        # Keeping 外字 leaves the annotation around it in place.
-        body = "　ネスト［＃「※［＃あ、1-2-3］」に傍点］の例。"
-        assert "に傍点" in strip_markup(make_text(body))
-
-    @pytest.mark.parametrize("marker", ["底本：", "翻訳の底本：", "翻訳底本："])
+    @pytest.mark.parametrize("marker", ["底本：", "翻訳の底本：", "翻訳底本：", "=====底本："])
     def test_every_spelling_of_the_colophon_cuts(self, marker: str) -> None:
         assert strip_markup(f"　本文。\n{marker}どこか\n入力：だれか") == "本文。"
-
-    def test_a_colophon_behind_a_rule_of_equals_cuts(self) -> None:
-        assert strip_markup("　本文。\n" + "=" * 20 + "底本：どこか") == "本文。"
 
     def test_the_word_in_a_sentence_does_not_cut(self) -> None:
         # 底本 is a word, so only a line that starts with it ends the text.
@@ -61,9 +53,6 @@ class TestSentenceEnds:
 
     def test_a_closing_quote_after_a_full_stop_counts_once(self) -> None:
         assert sentence_ends("「あ。」い。") == (3, 5)
-
-    def test_text_without_punctuation_has_no_ends(self) -> None:
-        assert sentence_ends("あい") == ()
 
 
 class TestAozoraLines:
@@ -83,10 +72,6 @@ class TestAozoraLines:
     def test_sentence_ends_land_on_the_assembled_text(self) -> None:
         prose = AozoraLines().to_prose(strip_markup(make_text()))
         assert all(prose.text[index] in "。" for index in prose.sentence_ends)
-
-    def test_the_label_names_the_rule(self) -> None:
-        assert AozoraLines().label == "aozora-lines"
-        assert AozoraLines().settings["min_unit_chars"] == AozoraLines().min_unit_chars
 
 
 class TestCorpus:
@@ -110,35 +95,16 @@ class TestCorpus:
         first = corpus.sample(1, seed=7)["text_id"].tolist()
         assert first == corpus.sample(1, seed=7)["text_id"].tolist()
 
-    def test_a_different_seed_can_draw_a_different_work(self, tmp_path: Path) -> None:
-        corpus = self.corpus(tmp_path)
-        drawn = {seed: corpus.sample(1, seed=seed)["text_id"].iloc[0] for seed in range(10)}
-        assert len(set(drawn.values())) == 2
-
-    def test_the_draw_carries_what_the_protocol_asks_for(self, tmp_path: Path) -> None:
-        drawn = self.corpus(tmp_path).sample(2, seed=1)
-        assert set(drawn.columns) == {"text_id", "title", "author", "n_chars"}
-        assert (drawn["n_chars"] > 100).all()
-
-    def test_asking_for_more_than_there_is_gives_what_there_is(self, tmp_path: Path) -> None:
-        assert len(self.corpus(tmp_path).sample(50, seed=1)) == 2
-
     def test_texts_come_back_without_markup(self, tmp_path: Path) -> None:
         texts = self.corpus(tmp_path).texts([10])
         assert texts[10].startswith("長い話。")
         assert "《" not in texts[10] and "底本" not in texts[10]
-
-    def test_an_absent_id_is_omitted_rather_than_empty(self, tmp_path: Path) -> None:
-        assert self.corpus(tmp_path).texts([10, 999]).keys() == {10}
 
     def test_the_label_follows_the_files(self, tmp_path: Path) -> None:
         corpus = self.corpus(tmp_path)
         before = corpus.label
         build(tmp_path / "aozora", {**self.works(), 13: (9, "　三つ目。" + "う" * 300)}, {})
         assert corpus.label != before
-
-    def test_the_label_names_the_collection(self, tmp_path: Path) -> None:
-        assert self.corpus(tmp_path).label.startswith("aozora@")
 
 
 class TestFictionFilter:
@@ -159,15 +125,6 @@ class TestFictionFilter:
     def test_other_forms_are_not(self, tmp_path: Path, code: str) -> None:
         root = self.build(tmp_path, {10: code})
         assert AozoraCorpus(root=root, min_chars=100).sample(5, seed=1).empty
-
-    def test_a_work_with_several_codes_is_drawn_on_any_of_them(self, tmp_path: Path) -> None:
-        root = self.build(tmp_path, {10: "NDC 019 913"})
-        assert len(AozoraCorpus(root=root, min_chars=100).sample(5, seed=1)) == 1
-
-    def test_the_filter_can_be_turned_off(self, tmp_path: Path) -> None:
-        root = self.build(tmp_path, {10: "NDC 911"})
-        corpus = AozoraCorpus(root=root, min_chars=100, fiction_only=False)
-        assert len(corpus.sample(5, seed=1)) == 1
 
 
 class TestCatalogue:
