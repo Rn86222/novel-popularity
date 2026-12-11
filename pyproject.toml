@@ -69,7 +69,7 @@ fmt = { chain = ["fmt:ruff-format", "fmt:ruff-fix-imports"] }
 "fmt:ruff-format" = "ruff format ."
 "fmt:ruff-fix-imports" = "ruff check --select I --fix ."
 lint = "ruff check ."
-typecheck = "mypy src tests scripts"
+typecheck = "mypy src tests scripts slides"
 test = "pytest"
 check = { chain = ["lint", "typecheck", "test"] }
 
@@ -114,6 +114,8 @@ select = [
 "src/novel_popularity/corpus/units.py" = ["RUF001", "RUF002"]
 "tests/test_aozora.py" = ["RUF001", "RUF002"]
 "tests/test_sentences.py" = ["RUF001"]
+# スライドの図に載る文字列である。範囲のエンダッシュと乗算記号は誤入力ではなく組版。
+"slides/**" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"
