@@ -13,14 +13,10 @@ dependencies = [
     "transformers>=5.15.0",
     "accelerate>=1.14.0",
     "numpy>=2.5.2",
-    "scipy>=1.18.0",
     "pandas>=3.0.5",
-    "statsmodels>=0.14.6",
-    "matplotlib>=3.11.1",
     "requests>=2.34.2",
     "tqdm>=4.70.0",
     "pyarrow>=25.0.1",
-    "pywavelets>=1.9.0",
     "datasets>=5.0.1",
     "wtpsplit>=2.2.1",
     # Nothing here calls torchvision. It is present because transformers 5
@@ -59,7 +55,6 @@ dev-dependencies = [
     "pytest>=8.4.0",
     "pandas-stubs>=3.0.5.260730",
     "types-tqdm>=4.70.0.20260805",
-    "scipy-stubs>=1.18.0.1",
     "types-requests>=2.33.0.20260712",
 ]
 
@@ -118,7 +113,7 @@ warn_unreachable = true
 # 型スタブを持たないライブラリのみ、ここに module を列挙して個別に許容する。
 # 全体を ignore_missing_imports で潰さないこと。
 [[tool.mypy.overrides]]
-module = ["statsmodels.*", "pywt", "datasets", "wtpsplit"]
+module = ["datasets", "wtpsplit"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

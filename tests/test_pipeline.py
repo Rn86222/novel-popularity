@@ -15,11 +15,7 @@ import pytest
 
 from novel_popularity.config import Run, ensure_dir
 from novel_popularity.corpus import Prose
-from novel_popularity.features import LEADING_TRIM, FeatureSettings
-from novel_popularity.features.multiscale import DEFAULT_SCALES, MIN_SEGMENTS
 from novel_popularity.pipeline import (
-    MIN_TOKENS,
-    _has_enough_tokens,
     _needs_scoring,
     prepare_prose,
     score_corpus,
@@ -98,43 +94,6 @@ def test_a_corrupt_cache_is_rescored_rather_than_trusted(tmp_path: Path) -> None
     path = tmp_path / "1.npz"
     path.write_bytes(b"not an npz file")
     assert _needs_scoring(path, FakeScorer(make_metadata()), force=False)  # type: ignore[arg-type]
-
-
-class TestLengthFloor:
-    """One predicate, applied on both paths into the feature table.
-
-    Checked only before scoring, it let 74 cached books through with their DFA
-    features missing instead of leaving them out.
-    """
-
-    def test_a_book_with_nothing_left_after_the_trim_is_refused(self) -> None:
-        settings = FeatureSettings()
-        assert not _has_enough_tokens(LEADING_TRIM + MIN_TOKENS, settings)
-
-    def test_a_book_with_exactly_the_floor_is_kept(self) -> None:
-        settings = FeatureSettings()
-        assert _has_enough_tokens(LEADING_TRIM + MIN_TOKENS + 1, settings)
-
-    def test_the_floor_affords_every_scale(self) -> None:
-        # Below this the coarsest window has too few segments and the DFA
-        # features come back empty, which would make their presence depend on
-        # the length of the book.
-        assert max(DEFAULT_SCALES) * MIN_SEGMENTS <= MIN_TOKENS
-
-    def test_narrower_scales_lower_the_floor(self) -> None:
-        settings = FeatureSettings(scales=(16, 32, 64, 128, 256, 512))
-        assert settings.min_tokens == 512 * MIN_SEGMENTS
-        assert _has_enough_tokens(settings.required_tokens, settings)
-        assert not _has_enough_tokens(settings.required_tokens - 1, settings)
-
-    def test_a_shorter_trim_lowers_the_floor(self) -> None:
-        settings = FeatureSettings(leading_trim=4_096)
-        assert settings.required_tokens == 4_096 + MIN_TOKENS + 1
-
-    def test_the_settings_travel_with_the_table(self) -> None:
-        columns = FeatureSettings(scales=(16, 32)).as_columns()
-        assert columns["feature_scales"] == "16,32"
-        assert columns["feature_leading_trim"] == LEADING_TRIM
 
 
 class Rule:
@@ -243,67 +202,26 @@ class TestPrepareProse:
             prepare_prose(draw([1]), Rule(1.0, "other"), run, source=Books([1]))
 
 
-class TestFeatureProvenance:
-    """The settings that produced a feature table have to travel with it.
-
-    Two tables built over different scales are not comparable, and the run
-    directory is named after the scoring settings alone.
-    """
-
-    def scored(self, path: Path, metadata: ScoringMetadata, n_tokens: int) -> None:
-        rng = np.random.default_rng(0)
-        surprisal = np.abs(rng.standard_normal(n_tokens)).astype(np.float32)
-        surprisal[0] = np.nan
-        ScoredDocument(
-            token_ids=np.arange(n_tokens, dtype=np.int32),
-            surprisal=surprisal,
-            metadata=metadata,
-        ).save(path)
-
-    def test_the_table_carries_the_settings(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+class TestScoreCorpus:
+    def runs(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Run, Run]:
         monkeypatch.setenv("NOVEL_POPULARITY_OUTPUT_DIR", str(tmp_path))
-        metadata = make_metadata()
-        run = Run("scores", "2026-01-01", ("run",), {"model_id": metadata.model_id})
+        run = Run("scores", "2026-01-01", ("run",), {"model_id": "m"})
         prose = Run("prose", "2026-01-01", ("prose",), {"preprocessing": "p"})
         ensure_dir(surprisal_dir(run.save()))
         ensure_dir(prose.save().directory)
-        self.scored(surprisal_dir(run) / "1.npz", metadata, 1_025)
+        return run, prose
 
-        settings = FeatureSettings(scales=(16, 32), leading_trim=0)
-        frame = score_corpus(
-            draw([1]),
-            FakeScorer(metadata),  # type: ignore[arg-type]
-            run,
-            prose,
-            settings=settings,
-        )
-        assert len(frame) == 1
-        for column, value in settings.as_columns().items():
-            assert frame[column].iloc[0] == value
-
-    def test_a_book_too_short_for_the_default_scales_is_measured_under_narrower_ones(
+    def test_a_matching_cache_is_counted_without_rescoring(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("NOVEL_POPULARITY_OUTPUT_DIR", str(tmp_path))
+        run, prose = self.runs(tmp_path, monkeypatch)
         metadata = make_metadata()
-        run = Run("scores", "2026-01-01", ("run",), {"model_id": metadata.model_id})
-        prose = Run("prose", "2026-01-01", ("prose",), {"preprocessing": "p"})
-        ensure_dir(surprisal_dir(run.save()))
-        ensure_dir(prose.save().directory)
-        self.scored(surprisal_dir(run) / "1.npz", metadata, 1_025)
+        write_cache(surprisal_dir(run) / "1.npz", metadata)
+        # FakeScorer has no score(): reaching it would raise.
+        assert score_corpus(draw([1]), FakeScorer(metadata), run, prose) == 1  # type: ignore[arg-type]
 
-        assert score_corpus(
-            draw([1]),
-            FakeScorer(metadata),  # type: ignore[arg-type]
-            run,
-            prose,
-        ).empty
-        assert not score_corpus(
-            draw([1]),
-            FakeScorer(metadata),  # type: ignore[arg-type]
-            run,
-            prose,
-            settings=FeatureSettings(scales=(16, 32), leading_trim=0),
-        ).empty
+    def test_a_book_with_no_prose_is_skipped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run, prose = self.runs(tmp_path, monkeypatch)
+        assert score_corpus(draw([1]), FakeScorer(make_metadata()), run, prose) == 0  # type: ignore[arg-type]

@@ -1,4 +1,4 @@
-"""End-to-end pilot: corpus -> surprisal -> features -> popularity.
+"""Corpus -> preprocessed prose -> surprisal sequences.
 
 Each stage writes its output to disk and skips work already done, so a run
 interrupted partway through a few hundred novels resumes rather than restarts.
@@ -12,36 +12,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-import numpy as np
-import numpy.typing as npt
 import pandas as pd
 from tqdm import tqdm
 
 from .config import Run, ensure_dir, output_dir, resolve_run
 from .corpus import MIN_PARAGRAPH_WORDS, Corpus, GutenbergCorpus, Prose, to_prose
-from .features import (
-    DEFAULT_N_BINS,
-    FeatureSettings,
-    features_from_document,
-    resample_to_bins,
-)
 from .popularity import Goodreads, Popularity
 from .surprisal import HFSurprisalScorer, ScoredDocument, ScoringMetadata
 
 logger = logging.getLogger(__name__)
-
-MIN_TOKENS = FeatureSettings().min_tokens
-"""Analysable tokens a book must have, counted *after* the leading trim.
-
-Enforced by :func:`_has_enough_tokens` on both paths into the feature table.
-Checking it only before scoring would let every book already in the cache through,
-which is how 74 of them reached the table with their DFA features missing.
-
-Derived from the coarsest scale rather than chosen: below this,
-:func:`fluctuation_profile` refuses the widest window and the DFA features come
-back empty, so whether a book has them at all would be a function of its length —
-and length is a confound in this study. Admitting the book and letting the feature
-go missing is the failure that rule exists to prevent."""
 
 MIN_CHAR_RETENTION = 0.5
 """A text that loses half its characters to preprocessing is not a novel with
@@ -351,65 +330,30 @@ def score_corpus(
     prose: Run,
     *,
     force: bool = False,
-    settings: FeatureSettings | None = None,
-) -> pd.DataFrame:
+) -> int:
     """Score every book from its preprocessed text, caching one ``.npz`` per book.
 
-    Books already scored under a *different* model or window geometry are
-    rescored rather than reused: pooling sequences across settings would compare
-    quantities that are not on the same scale. The text comes from
-    :func:`prepare_prose`, under the preprocessing the scorer records, so scoring
-    cannot silently read text reduced by a different rule.
+    Returns how many books hold a sequence afterwards. Books already scored under a
+    *different* model or window geometry are rescored rather than reused: pooling
+    sequences across settings would compare quantities that are not on the same
+    scale. The text comes from :func:`prepare_prose`, under the preprocessing the
+    scorer records, so scoring cannot silently read text reduced by a different rule.
     """
-    settings = settings or FeatureSettings()
     destination = ensure_dir(surprisal_dir(run.save()))
     source = prose.directory
-    rows: list[dict[str, object]] = []
-    provenance = settings.as_columns()
-
-    records = [{str(k): v for k, v in raw.items()} for raw in corpus.to_dict("records")]
-    for record in tqdm(records, desc="scoring", unit="book"):
-        gutenberg_id = int(str(record["gutenberg_id"]))
+    scored = 0
+    for value in tqdm(corpus["gutenberg_id"], desc="scoring", unit="book"):
+        gutenberg_id = int(str(value))
         document = _load_or_score(
             destination / f"{gutenberg_id}.npz",
             source / f"{gutenberg_id}.json",
             scorer,
             force=force,
-            settings=settings,
         )
-        if document is None:
-            continue
-        if not _has_enough_tokens(document.n_tokens, settings):
-            # Cached sequences reach here without passing the check below, and a
-            # book too short for the coarsest scale would arrive with its DFA
-            # features missing rather than absent from the table.
-            logger.info(
-                "skipping %d: %d tokens leaves less than %d to measure",
-                gutenberg_id,
-                document.n_tokens,
-                settings.min_tokens,
-            )
-            continue
-
-        try:
-            features = features_from_document(document, settings=settings)
-        except ValueError as exc:
-            logger.warning("skipping %s: %s", record["title"], exc)
-            continue
-        rows.append({**record, **provenance, **features})
-
-    frame = pd.DataFrame(rows)
-    logger.info("built features for %d books", len(frame))
-    return frame
-
-
-def _has_enough_tokens(n_tokens: int, settings: FeatureSettings) -> bool:
-    """Whether enough is left to measure after the leading trim.
-
-    Position 0 carries no surprisal, so the analysable length is one less than the
-    token count.
-    """
-    return n_tokens >= settings.required_tokens
+        if document is not None:
+            scored += 1
+    logger.info("%d of %d books hold a sequence", scored, len(corpus))
+    return scored
 
 
 def _needs_scoring(path: Path, scorer: HFSurprisalScorer, *, force: bool) -> bool:
@@ -430,7 +374,6 @@ def _load_or_score(
     scorer: HFSurprisalScorer,
     *,
     force: bool,
-    settings: FeatureSettings,
 ) -> ScoredDocument | None:
     if not _needs_scoring(path, scorer, force=force):
         return ScoredDocument.load(path)
@@ -458,45 +401,6 @@ def _load_or_score(
         )
         return None
 
-    token_count = int(scorer.tokenize(stored.text).shape[0])
-    if not _has_enough_tokens(token_count, settings):
-        logger.info(
-            "skipping %d: %d tokens leaves less than %d to measure",
-            stored.gutenberg_id,
-            token_count,
-            settings.min_tokens,
-        )
-        return None
-
     document = scorer.score(stored.text, doc_id=str(stored.gutenberg_id))
     document.save(path)
     return document
-
-
-def load_contours(
-    features: pd.DataFrame,
-    run: Run,
-    *,
-    n_bins: int = DEFAULT_N_BINS,
-    settings: FeatureSettings | None = None,
-) -> npt.NDArray[np.float64]:
-    """Position-normalised contour per book, in the row order of ``features``."""
-    trim = (settings or FeatureSettings()).leading_trim
-    contours = [
-        resample_to_bins(
-            ScoredDocument.load(surprisal_dir(run) / f"{int(gutenberg_id)}.npz")
-            .scored[trim:]
-            .astype(np.float64),
-            n_bins,
-        )
-        for gutenberg_id in features["gutenberg_id"]
-    ]
-    return np.vstack(contours)
-
-
-def save_features(features: pd.DataFrame, run: Run, name: str = "pilot_features.parquet") -> Path:
-    """Write the feature table beside the sequences it was computed from."""
-    path = ensure_dir(run.save().directory) / name
-    features.to_parquet(path, index=False)
-    logger.info("wrote %s", path)
-    return path

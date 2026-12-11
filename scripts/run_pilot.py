@@ -1,15 +1,13 @@
-"""Build the feature table: corpus, prose, surprisal, features.
+"""Compute surprisal sequences: corpus, prose, surprisal.
 
     rye run python scripts/run_pilot.py --n-books 200
 
 Every stage caches to disk, so a run interrupted partway through a few hundred
-novels resumes rather than restarts. The output is
-``outputs/pilot_features.parquet``, which is what ``scripts/run_power.py`` reads
-to produce the report in docs/GUTENBERG_REPORT.md.
+novels resumes rather than restarts. The output is one ``.npz`` per book under
+``outputs/scores/<run>/surprisal/``.
 
-Two stages need a GPU and both split across devices: run with ``--prose-only``,
-then with ``--score-only``, each with a distinct ``--shard`` per device, then once
-more with ``--n-shards 1`` to assemble the table.
+Both stages need a GPU and both split across devices: run with ``--prose-only``,
+then without it, each with a distinct ``--shard`` per device.
 
 ``--preprocessing sentences``, the default, segments with SaT and decides
 paragraph breaks from sentence ends. ``paragraphs`` is the blank-line rule, kept
@@ -25,13 +23,11 @@ import sys
 from importlib import import_module
 from typing import cast
 
-import pandas as pd
-
 from novel_popularity import pipeline
 from novel_popularity.config import today
 from novel_popularity.corpus import Corpus, GutenbergCorpus, SaTSegmenter
 from novel_popularity.corpus.sentences import segmentation_label
-from novel_popularity.features import FeatureSettings
+from novel_popularity.pipeline import surprisal_dir
 from novel_popularity.popularity import Goodreads, Popularity
 from novel_popularity.surprisal import (
     DEFAULT_CONTEXT_PREFIX,
@@ -127,24 +123,6 @@ def parse_args() -> argparse.Namespace:
         help="a substitute preprocessing rule, as an import path; overrides "
         "--preprocessing. Must satisfy novel_popularity.pipeline.Preprocessor",
     )
-    parser.add_argument(
-        "--scales",
-        type=int,
-        nargs="+",
-        default=list(FeatureSettings().scales),
-        metavar="TOKENS",
-        help="window widths for the multiscale features, in tokens. The largest "
-        "decides how long a book must be to be measured at all; every value here "
-        "was calibrated on English and spans less text in a language that writes "
-        "more per token",
-    )
-    parser.add_argument(
-        "--leading-trim",
-        type=int,
-        default=FeatureSettings().leading_trim,
-        help="scored tokens dropped from the head of every book: front matter plus "
-        "one window. Measure the front matter of a new corpus before keeping this",
-    )
     parser.add_argument("--n-books", type=int, default=200)
     parser.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
     parser.add_argument(
@@ -182,20 +160,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="write the preprocessed text and exit; needs a GPU for --preprocessing sentences",
     )
-    parser.add_argument(
-        "--score-only",
-        action="store_true",
-        help="score and exit without building the table; use for shard workers, "
-        "then run once with --n-shards 1 to assemble the complete set",
-    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    pd.set_option("display.width", 200)
-    pd.set_option("display.max_columns", 50)
 
     # Built once and used by whichever stage this invocation runs. build_corpus
     # refuses a cached draw whose labels disagree, so a second run that forgets
@@ -240,40 +210,9 @@ def main() -> int:
     run = pipeline.scoring_run(scorer.metadata, prose_slug=prose.slug, date=args.date)
     print(f"=== run: {run.directory}\n=== prose: {prose.directory}")
 
-    settings = FeatureSettings(scales=tuple(args.scales), leading_trim=args.leading_trim)
-    print(f"=== features: {settings.as_columns()}")
-    if settings != FeatureSettings():
-        print(
-            f"=== a book now needs {settings.required_tokens} scored tokens, and these "
-            "features do not pool with the report's",
-            file=sys.stderr,
-        )
-    features = pipeline.score_corpus(shard, scorer, run, prose, force=args.force, settings=settings)
-    if args.score_only:
-        print(f"scored {len(features)} books; exiting before the table as requested")
-        return 0
-    if features.empty:
-        print("no books produced features", file=sys.stderr)
-        return 1
-
-    path = pipeline.save_features(features, run)
-    print(f"\n=== scored {len(features)} books with {args.model}")
-    print(
-        features[
-            [
-                "title",
-                "n_tokens",
-                "mean",
-                "dfa_alpha",
-                "dfa_crossover_excess",
-                "cwt_mix_dispersion",
-            ]
-        ]
-        .head(10)
-        .to_string(index=False)
-    )
-    print(f"\nwrote {path}")
-    return 0
+    scored = pipeline.score_corpus(shard, scorer, run, prose, force=args.force)
+    print(f"=== {scored} of {len(shard)} books hold a sequence in {surprisal_dir(run)}")
+    return 0 if scored else 1
 
 
 if __name__ == "__main__":
