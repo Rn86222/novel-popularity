@@ -1,18 +1,14 @@
 """Compute surprisal sequences: corpus, prose, surprisal.
 
-    rye run python scripts/run_pilot.py --n-books 200
+    rye run python scripts/run_pilot.py --corpus gutenberg --model <hf id> --n-books 200
 
 Every stage caches to disk, so a run interrupted partway through a few hundred
 novels resumes rather than restarts. The output is one ``.npz`` per book under
 ``outputs/scores/<run>/surprisal/``.
 
-Both stages need a GPU and both split across devices: run with ``--prose-only``,
-then without it, each with a distinct ``--shard`` per device.
-
-``--preprocessing sentences``, the default, segments with SaT and decides
-paragraph breaks from sentence ends. ``paragraphs`` is the blank-line rule, kept
-because it is what earlier runs used. The two write to separate directories and
-are never pooled: the label is part of the scoring comparability key.
+Run with ``--prose-only`` first, then without it. Both stages split across devices
+with a distinct ``--shard`` per GPU. Gutenberg is segmented with SaT, which needs a
+GPU; 青空文庫 is split on its own line breaks.
 """
 
 from __future__ import annotations
@@ -20,89 +16,39 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from importlib import import_module
-from typing import cast
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Final
 
 from novel_popularity import pipeline
 from novel_popularity.config import today
-from novel_popularity.corpus import Corpus, GutenbergCorpus, SaTSegmenter
+from novel_popularity.corpus import AozoraCorpus, AozoraLines, Corpus, GutenbergCorpus, SaTSegmenter
 from novel_popularity.corpus.sentences import segmentation_label
-from novel_popularity.pipeline import surprisal_dir
 from novel_popularity.surprisal import (
     DEFAULT_CONTEXT_PREFIX,
     DEFAULT_WINDOW_SIZE,
     HFSurprisalScorer,
 )
 
-PREPROCESSING = ("paragraphs", "sentences")
+
+@dataclass(frozen=True)
+class CorpusSetup:
+    corpus: Corpus
+    preprocessing_label: str
+    """Resolved without building the preprocessor: scoring needs the label only."""
+    preprocessor: Callable[[], pipeline.Preprocessor]
 
 
-def _import(path: str) -> object:
-    """Build the object named by ``module:attribute``, calling it if it is a class."""
-    module_name, _, attribute = path.partition(":")
-    if not attribute:
-        raise SystemExit(f"expected module:attribute, got {path!r}")
-    try:
-        obj = getattr(import_module(module_name), attribute)
-    except (ImportError, AttributeError) as exc:
-        raise SystemExit(f"cannot load {path!r}: {exc}") from exc
-    return obj() if isinstance(obj, type) else obj
-
-
-def _missing(obj: object, members: tuple[str, ...]) -> list[str]:
-    return [name for name in members if not hasattr(obj, name)]
-
-
-def load_corpus(path: str) -> Corpus:
-    """A substitute source of novels, named on the command line.
-
-    Checked here rather than left to fail later, but only for the presence of
-    each member: a wrong signature still reaches the call that uses it.
-    docs/AOZORA.md says what a corpus has to provide.
-    """
-    obj = _import(path)
-    if absent := _missing(obj, ("label", "sample", "texts")):
-        raise SystemExit(f"{path!r} is not a Corpus: no {', '.join(absent)}")
-    return cast(Corpus, obj)
-
-
-def load_preprocessor(path: str) -> pipeline.Preprocessor:
-    """A substitute preprocessing rule, named on the command line.
-
-    Constructed in every stage that runs, so an expensive constructor is paid more
-    than once; the two built-in rules go through --preprocessing instead, which
-    resolves the label without building anything.
-    """
-    obj = _import(path)
-    if absent := _missing(obj, ("label", "settings", "to_prose")):
-        raise SystemExit(f"{path!r} is not a Preprocessor: no {', '.join(absent)}")
-    return cast(pipeline.Preprocessor, obj)
-
-
-def preprocessing_label(name: str) -> str:
-    """The label the text is stored under, and the scorer records.
-
-    Resolved without loading the segmenter: the scoring stage needs the label but
-    not the model.
-    """
-    return "paragraphs" if name == "paragraphs" else segmentation_label()
+CORPORA: Final[dict[str, Callable[[], CorpusSetup]]] = {
+    "gutenberg": lambda: CorpusSetup(GutenbergCorpus(), segmentation_label(), SaTSegmenter),
+    "aozora": lambda: CorpusSetup(AozoraCorpus(), AozoraLines().label, AozoraLines),
+}
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--corpus", choices=sorted(CORPORA), required=True)
     parser.add_argument("--model", required=True, help="Hugging Face id of a causal LM")
-    parser.add_argument(
-        "--corpus",
-        metavar="module:attribute",
-        help="where the novels come from, as an import path; defaults to the pinned "
-        "Gutenberg snapshot. Must satisfy novel_popularity.corpus.Corpus",
-    )
-    parser.add_argument(
-        "--preprocessor",
-        metavar="module:attribute",
-        help="a substitute preprocessing rule, as an import path; overrides "
-        "--preprocessing. Must satisfy novel_popularity.pipeline.Preprocessor",
-    )
     parser.add_argument("--n-books", type=int, default=200)
     parser.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
     parser.add_argument(
@@ -112,33 +58,16 @@ def parse_args() -> argparse.Namespace:
         help="tokens of context guaranteed before every scored token",
     )
     parser.add_argument(
-        "--preprocessing",
-        choices=PREPROCESSING,
-        default="sentences",
-        help="how the text is reduced to prose before scoring; the two are stored "
-        "separately and never pooled. paragraphs is the blank-line rule, kept "
-        "because it is inverted for most of this corpus and superseded",
-    )
-    parser.add_argument(
         "--date",
         default=today(),
         help="dates a new run directory; ignored when a run with these settings "
         "already exists, which is what lets an interrupted pass resume into it",
     )
     parser.add_argument("--force", action="store_true", help="ignore all caches")
-    parser.add_argument(
-        "--shard",
-        type=int,
-        default=0,
-        help="index of this shard; scoring is split across shards so several GPUs "
-        "can work on one corpus. Each writes its own .npz files, so there is no "
-        "contention",
-    )
+    parser.add_argument("--shard", type=int, default=0, help="index of this shard")
     parser.add_argument("--n-shards", type=int, default=1)
     parser.add_argument(
-        "--prose-only",
-        action="store_true",
-        help="write the preprocessed text and exit; needs a GPU for --preprocessing sentences",
+        "--prose-only", action="store_true", help="write the preprocessed text and exit"
     )
     return parser.parse_args()
 
@@ -147,7 +76,8 @@ def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    source = load_corpus(args.corpus) if args.corpus else GutenbergCorpus()
+    setup = CORPORA[args.corpus]()
+    source = setup.corpus
     print(f"=== corpus: {source.label}")
     corpus = pipeline.build_corpus(source, args.n_books, date=args.date, force=args.force)
     if corpus.empty:
@@ -159,17 +89,11 @@ def main() -> int:
     if args.n_shards > 1:
         print(f"shard {args.shard}/{args.n_shards}: {len(shard)} of {len(corpus)} books")
 
-    custom = load_preprocessor(args.preprocessor) if args.preprocessor else None
-    label = custom.label if custom else preprocessing_label(args.preprocessing)
+    label = setup.preprocessing_label
     prose = pipeline.prose_run(label, corpus=source.label, date=args.date)
     if args.prose_only:
-        preprocessor: pipeline.Preprocessor = custom or (
-            pipeline.ParagraphPreprocessor()
-            if args.preprocessing == "paragraphs"
-            else SaTSegmenter()
-        )
         written = pipeline.prepare_prose(
-            shard, preprocessor, prose, source=source, force=args.force
+            shard, setup.preprocessor(), prose, source=source, force=args.force
         )
         print(f"wrote prose for {written} books into {prose.directory}")
         return 0
@@ -184,7 +108,7 @@ def main() -> int:
     print(f"=== run: {run.directory}\n=== prose: {prose.directory}")
 
     scored = pipeline.score_corpus(shard, scorer, run, prose, force=args.force)
-    print(f"=== {scored} of {len(shard)} books hold a sequence in {surprisal_dir(run)}")
+    print(f"=== {scored} of {len(shard)} books hold a sequence in {pipeline.surprisal_dir(run)}")
     return 0 if scored else 1
 
 

@@ -16,7 +16,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from .config import Run, ensure_dir, resolve_run
-from .corpus import MIN_PARAGRAPH_WORDS, Corpus, Prose, to_prose
+from .corpus import Corpus, Prose
 from .surprisal import HFSurprisalScorer, ScoredDocument, ScoringMetadata
 
 logger = logging.getLogger(__name__)
@@ -131,29 +131,6 @@ class Preprocessor(Protocol):
         """Everything else needed to reproduce the text, stored beside it."""
 
     def to_prose(self, raw: str) -> Prose: ...
-
-
-@dataclass(frozen=True)
-class ParagraphPreprocessor:
-    """Blank-line paragraphs: the rule docs/GUTENBERG_REPORT.md was produced with.
-
-    Kept beside the sentence-based rule rather than replaced by it, so the
-    reported numbers remain reproducible.
-    """
-
-    min_words: int = MIN_PARAGRAPH_WORDS
-
-    @property
-    def label(self) -> str:
-        return "paragraphs"
-
-    @property
-    def settings(self) -> dict[str, object]:
-        return {"min_paragraph_words": self.min_words}
-
-    def to_prose(self, raw: str) -> Prose:
-        # Empty sentence ends: this rule does not find any.
-        return Prose(to_prose(raw, min_words=self.min_words), ())
 
 
 @dataclass(frozen=True)
