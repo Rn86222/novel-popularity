@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import logging
 
-from novel_popularity.goodreads import (
+from novel_popularity.popularity.goodreads import (
     READER_DUMPS,
     REQUIRED_DUMPS,
     build_and_cache,

@@ -1,7 +1,11 @@
 import pandas as pd
 import pytest
 
-from novel_popularity.goodreads.matching import match_to_works, normalize_author, normalize_title
+from novel_popularity.popularity.goodreads.matching import (
+    match_to_works,
+    normalize_author,
+    normalize_title,
+)
 
 
 @pytest.mark.parametrize(

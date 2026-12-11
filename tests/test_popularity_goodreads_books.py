@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from novel_popularity.goodreads.books import _plausible_year, aggregate_to_works
+from novel_popularity.popularity.goodreads.books import _plausible_year, aggregate_to_works
 
 
 @pytest.mark.parametrize("year", [32767, 22014, -2600, 9999, None])

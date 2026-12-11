@@ -55,8 +55,9 @@ rye run python scripts/fetch_goodreads.py
 src/novel_popularity/
   corpus/       コーパス（Gutenberg、青空文庫）の抽出と前処理
   surprisal/    言語モデルによる surprisal の計算
-  goodreads/    Goodreads のダンプの取得・読み込み・Gutenberg との照合
-  aozora_ranking.py  青空文庫の2022年アクセスランキングの読み込み
+  popularity/   本ごとの人気の指標（本文の外のデータ）
+    goodreads/  Goodreads のダンプの取得・読み込み・Gutenberg との照合
+    aozora.py   青空文庫の2022年アクセスランキングの読み込み
   pipeline.py   抽出 → 前処理 → surprisal の計算の各段と、その出力の置き場所
   config.py     データと出力の置き場所、実行ごとの設定の記録
   download.py   再開できるダウンロード
