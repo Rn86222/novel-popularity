@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Final
 
 import numpy as np
@@ -25,6 +28,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_WINDOW_SIZE: Final = 4096
 DEFAULT_CONTEXT_PREFIX: Final = 2048
 """Measured with Qwen3-1.7B-Base; see docs/PIPELINE.md."""
+
+_CONVERSION_ENV: Final = "DISABLE_SAFETENSORS_CONVERSION"
 
 _LOGIT_SLICE: Final = 512
 """Positions per log-softmax step, to bound memory with a large vocabulary."""
@@ -62,12 +67,13 @@ class HFSurprisalScorer:
         self._tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(
             model_id, revision=self._resolved_revision
         )
-        self._model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            revision=self._resolved_revision,
-            dtype=dtype,
-            device_map=str(self._device),
-        )
+        with _no_safetensors_conversion():
+            self._model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(
+                model_id,
+                revision=self._resolved_revision,
+                dtype=dtype,
+                device_map=str(self._device),
+            )
         # transformers leaves eval() unannotated upstream; the call itself is fine.
         self._model.eval()  # type: ignore[no-untyped-call]
 
@@ -138,6 +144,20 @@ def _gather_surprisal(
         picked = log_probs.gather(-1, targets).squeeze(-1)
         out[start - lo : end - lo] = (-picked).cpu().numpy()
     return out
+
+
+@contextmanager
+def _no_safetensors_conversion() -> Iterator[None]:
+    """Keep transformers from fetching unused safetensors from a Hub conversion PR."""
+    previous = os.environ.get(_CONVERSION_ENV)
+    os.environ[_CONVERSION_ENV] = "1"
+    try:
+        yield
+    finally:
+        if previous is None:
+            del os.environ[_CONVERSION_ENV]
+        else:
+            os.environ[_CONVERSION_ENV] = previous
 
 
 def _resolve_revision(model_id: str, revision: str) -> str:
