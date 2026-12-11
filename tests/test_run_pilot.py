@@ -28,7 +28,6 @@ class Complete:
 
     def sample(self, n: int, *, seed: int) -> None: ...
     def texts(self, text_ids: list[int]) -> None: ...
-    def attach(self, candidates: object) -> None: ...
 
 
 class NoTexts:
@@ -65,18 +64,8 @@ class TestConformance:
         with pytest.raises(SystemExit, match=r"no texts$"):
             run_pilot().load_corpus(f"{__name__}:NoTexts")
 
-    def test_a_popularity_is_not_a_corpus(self) -> None:
-        with pytest.raises(SystemExit, match="not a Corpus"):
-            run_pilot().load_corpus("novel_popularity.popularity:Goodreads")
-
-    def test_a_corpus_is_not_a_popularity(self) -> None:
-        with pytest.raises(SystemExit, match="not a Popularity"):
-            run_pilot().load_popularity("novel_popularity.corpus:GutenbergCorpus")
-
     def test_the_shipped_implementations_are_accepted(self) -> None:
-        module = run_pilot()
-        assert module.load_corpus("novel_popularity.corpus:GutenbergCorpus") is not None
-        assert module.load_popularity("novel_popularity.popularity:Goodreads") is not None
+        assert run_pilot().load_corpus("novel_popularity.corpus:GutenbergCorpus") is not None
 
 
 INSTANCE = Complete()

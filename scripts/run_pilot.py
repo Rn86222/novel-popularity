@@ -28,14 +28,11 @@ from novel_popularity.config import today
 from novel_popularity.corpus import Corpus, GutenbergCorpus, SaTSegmenter
 from novel_popularity.corpus.sentences import segmentation_label
 from novel_popularity.pipeline import surprisal_dir
-from novel_popularity.popularity import Goodreads, Popularity
 from novel_popularity.surprisal import (
     DEFAULT_CONTEXT_PREFIX,
     DEFAULT_WINDOW_SIZE,
     HFSurprisalScorer,
 )
-
-DEFAULT_MODEL = "Qwen/Qwen3-1.7B-Base"
 
 PREPROCESSING = ("paragraphs", "sentences")
 
@@ -69,17 +66,6 @@ def load_corpus(path: str) -> Corpus:
     return cast(Corpus, obj)
 
 
-def load_popularity(path: str) -> Popularity:
-    """A substitute source of the outcome, named on the command line.
-
-    Presence only, as with :func:`load_corpus`.
-    """
-    obj = _import(path)
-    if absent := _missing(obj, ("label", "attach")):
-        raise SystemExit(f"{path!r} is not a Popularity: no {', '.join(absent)}")
-    return cast(Popularity, obj)
-
-
 def load_preprocessor(path: str) -> pipeline.Preprocessor:
     """A substitute preprocessing rule, named on the command line.
 
@@ -104,18 +90,12 @@ def preprocessing_label(name: str) -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--model", required=True, help="Hugging Face id of a causal LM")
     parser.add_argument(
         "--corpus",
         metavar="module:attribute",
         help="where the novels come from, as an import path; defaults to the pinned "
         "Gutenberg snapshot. Must satisfy novel_popularity.corpus.Corpus",
-    )
-    parser.add_argument(
-        "--popularity",
-        metavar="module:attribute",
-        help="where the outcome comes from, as an import path; defaults to Goodreads. "
-        "Must satisfy novel_popularity.popularity.Popularity",
     )
     parser.add_argument(
         "--preprocessor",
@@ -167,20 +147,13 @@ def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    # Built once and used by whichever stage this invocation runs. build_corpus
-    # refuses a cached draw whose labels disagree, so a second run that forgets
-    # a flag stops rather than silently reusing the previous corpus.
     source = load_corpus(args.corpus) if args.corpus else GutenbergCorpus()
-    outcomes = load_popularity(args.popularity) if args.popularity else Goodreads()
-    print(f"=== corpus: {source.label}\n=== popularity: {outcomes.label}")
-
-    corpus = pipeline.build_corpus(
-        args.n_books, corpus=source, popularity=outcomes, force=args.force
-    )
+    print(f"=== corpus: {source.label}")
+    corpus = pipeline.build_corpus(source, args.n_books, date=args.date, force=args.force)
     if corpus.empty:
-        print("no books carry an outcome; nothing to score", file=sys.stderr)
+        print("the draw is empty; nothing to score", file=sys.stderr)
         return 1
-    print(f"=== {len(corpus)} books carry an outcome")
+    print(f"=== drew {len(corpus)} books")
 
     shard = corpus.iloc[args.shard :: args.n_shards] if args.n_shards > 1 else corpus
     if args.n_shards > 1:
@@ -188,7 +161,7 @@ def main() -> int:
 
     custom = load_preprocessor(args.preprocessor) if args.preprocessor else None
     label = custom.label if custom else preprocessing_label(args.preprocessing)
-    prose = pipeline.prose_run(label, date=args.date)
+    prose = pipeline.prose_run(label, corpus=source.label, date=args.date)
     if args.prose_only:
         preprocessor: pipeline.Preprocessor = custom or (
             pipeline.ParagraphPreprocessor()

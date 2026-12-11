@@ -136,7 +136,7 @@ def prose_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str) -> Ru
 
 
 def draw(ids: list[int]) -> pd.DataFrame:
-    return pd.DataFrame({"gutenberg_id": ids})
+    return pd.DataFrame({"text_id": ids})
 
 
 class TestPrepareProse:

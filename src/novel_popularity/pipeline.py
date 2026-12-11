@@ -15,9 +15,8 @@ from typing import Protocol
 import pandas as pd
 from tqdm import tqdm
 
-from .config import Run, ensure_dir, output_dir, resolve_run
-from .corpus import MIN_PARAGRAPH_WORDS, Corpus, GutenbergCorpus, Prose, to_prose
-from .popularity import Goodreads, Popularity
+from .config import Run, ensure_dir, resolve_run
+from .corpus import MIN_PARAGRAPH_WORDS, Corpus, Prose, to_prose
 from .surprisal import HFSurprisalScorer, ScoredDocument, ScoringMetadata
 
 logger = logging.getLogger(__name__)
@@ -36,79 +35,51 @@ CORPUS_SEED = 20260817
 and set once here rather than defaulted at the call site."""
 
 
-def _reject_mismatched_cache(
-    cached: pd.DataFrame, path: Path, source: Corpus, outcomes: Popularity
-) -> None:
-    """Refuse a cached draw that came from somewhere else.
+def corpus_run(source: Corpus, n_books: int, *, seed: int, date: str) -> Run:
+    """The run holding a draw of ``n_books`` from ``source`` under ``seed``.
 
-    The cache is keyed by filename alone, so without this a run asking for a
-    different corpus is handed the previous one and never told. The labels are
-    stored on every row precisely so the two can be compared; a draw written
-    before they were is treated as unknown and rejected the same way.
+    The seed fixes which books are taken only together with how many were asked
+    for, so both are part of the settings.
     """
-    for column, wanted in (("corpus_label", source.label), ("popularity_source", outcomes.label)):
-        found = str(cached[column].iloc[0]) if column in cached.columns and len(cached) else None
-        if found != wanted:
-            raise ValueError(
-                f"{path} holds {column}={found!r} but this run asks for {wanted!r}. "
-                f"Pass force=True to draw again, or point the output directory elsewhere "
-                f"so the two do not share a cache."
-            )
+    return resolve_run(
+        "corpus",
+        {"corpus": source.label, "n_books": n_books, "seed": seed},
+        (source.label, f"n{n_books}", f"seed{seed}"),
+        date=date,
+    )
 
 
 def build_corpus(
-    n_candidates: int = 2_000,
+    source: Corpus,
+    n_books: int,
     *,
-    corpus: Corpus | None = None,
-    popularity: Popularity | None = None,
     seed: int = CORPUS_SEED,
+    date: str,
     force: bool = False,
 ) -> pd.DataFrame:
-    """Draw novels at random and attach an outcome to each.
-
-    ``n_candidates`` is the number sampled *before* the join; against Goodreads
-    roughly 60% survive it and the collapse of duplicate works.
-
-    ``corpus`` supplies the novels and ``popularity`` the outcome; both default
-    to what the report used. Nothing below this line names either of them, and
-    docs/AOZORA.md says what a replacement has to provide.
-    """
-    source: Corpus = corpus if corpus is not None else GutenbergCorpus()
-    outcomes: Popularity = popularity if popularity is not None else Goodreads()
-    cache = ensure_dir(output_dir()) / "pilot_corpus.parquet"
-    if cache.exists() and not force:
-        cached = pd.read_parquet(cache)
-        _reject_mismatched_cache(cached, cache, source, outcomes)
-        logger.info("using cached corpus %s", cache)
-        return cached
-
-    sample = source.sample(n_candidates, seed=seed)
-    candidates = sample.rename(columns={"text_id": "gutenberg_id"})
-    logger.info("sampled %d novels from %s with seed %d", len(candidates), source.label, seed)
-
-    matched = outcomes.attach(candidates)
-    logger.info("%d of %d candidates carry an outcome", len(matched), len(candidates))
-    matched["corpus_seed"] = seed
-    matched["corpus_label"] = source.label
-    matched["popularity_source"] = outcomes.label
-    # Without this the draw cannot be repeated: the seed fixes which books are
-    # taken, but only together with how many were asked for.
-    matched["corpus_n_candidates"] = n_candidates
-
-    matched.to_parquet(cache, index=False)
-    return matched
+    """Draw ``n_books`` novels uniformly at random, caching the draw in its run."""
+    run = corpus_run(source, n_books, seed=seed, date=date)
+    path = run.directory / "draw.parquet"
+    if path.exists() and not force:
+        logger.info("using cached draw %s", path)
+        return pd.read_parquet(path)
+    draw = source.sample(n_books, seed=seed)
+    logger.info("drew %d novels from %s with seed %d", len(draw), source.label, seed)
+    draw.to_parquet(ensure_dir(run.save().directory) / "draw.parquet", index=False)
+    return draw
 
 
-def prose_run(preprocessing: str, *, date: str) -> Run:
-    """The run holding text reduced by this preprocessing.
+def prose_run(preprocessing: str, *, corpus: str, date: str) -> Run:
+    """The run holding text from ``corpus`` reduced by this preprocessing.
 
     Preprocessing depends on no model, so this is separate from the scoring run:
-    one preprocessing can be scored by several models without being redone.
+    one preprocessing can be scored by several models without being redone. The
+    corpus is part of the settings because ids are only unique within a corpus.
     """
     return resolve_run(
         "prose",
-        {"preprocessing": preprocessing},
-        (preprocessing,),
+        {"preprocessing": preprocessing, "corpus": corpus},
+        (corpus, preprocessing),
         date=date,
     )
 
@@ -148,7 +119,7 @@ def surprisal_dir(run: Run) -> Path:
 
 
 class Preprocessor(Protocol):
-    """Reduces one raw Gutenberg text to the prose that will be scored."""
+    """Reduces one raw text to the prose that will be scored."""
 
     @property
     def label(self) -> str:
@@ -189,7 +160,7 @@ class ParagraphPreprocessor:
 class StoredProse:
     """Preprocessed text on disk, with what produced it."""
 
-    gutenberg_id: int
+    text_id: int
     label: str
     text: str
     sentence_ends: tuple[int, ...]
@@ -202,7 +173,7 @@ class StoredProse:
         path.write_text(
             json.dumps(
                 {
-                    "gutenberg_id": self.gutenberg_id,
+                    "text_id": self.text_id,
                     "label": self.label,
                     "text": self.text,
                     "sentence_ends": list(self.sentence_ends),
@@ -217,7 +188,7 @@ class StoredProse:
     def load(cls, path: Path) -> StoredProse:
         record = json.loads(path.read_text(encoding="utf-8"))
         return cls(
-            gutenberg_id=int(record["gutenberg_id"]),
+            text_id=int(record["text_id"]),
             label=str(record["label"]),
             text=str(record["text"]),
             sentence_ends=tuple(int(index) for index in record["sentence_ends"]),
@@ -231,7 +202,7 @@ def prepare_prose(
     preprocessor: Preprocessor,
     run: Run,
     *,
-    source: Corpus | None = None,
+    source: Corpus,
     force: bool = False,
 ) -> int:
     """Write the text that will be scored, one file per book. Returns how many.
@@ -249,11 +220,9 @@ def prepare_prose(
             f"preprocessor is {preprocessor.label!r}"
         )
     destination = ensure_dir(run.save().directory)
-    ids = [int(str(value)) for value in corpus["gutenberg_id"]]
+    ids = [int(str(value)) for value in corpus["text_id"]]
     pending = [
-        gutenberg_id
-        for gutenberg_id in ids
-        if force or not (destination / f"{gutenberg_id}.json").exists()
+        text_id for text_id in ids if force or not (destination / f"{text_id}.json").exists()
     ]
     logger.info(
         "%d of %d books need preprocessing as %s", len(pending), len(ids), preprocessor.label
@@ -261,16 +230,15 @@ def prepare_prose(
     if not pending:
         return 0
 
-    reader: Corpus = source if source is not None else GutenbergCorpus()
-    texts = reader.texts(pending)
+    texts = source.texts(pending)
     written = 0
     starved: list[float] = []
     empty = 0
-    for gutenberg_id in tqdm(pending, desc="preprocessing", unit="book"):
-        raw = texts.get(gutenberg_id)
+    for text_id in tqdm(pending, desc="preprocessing", unit="book"):
+        raw = texts.get(text_id)
         if not raw:
             # Counted out and logged rather than standing in as an empty document.
-            logger.warning("%d is not in the corpus snapshot", gutenberg_id)
+            logger.warning("%d is not in the corpus snapshot", text_id)
             continue
         prose = preprocessor.to_prose(raw)
         retention = len(prose.text) / len(raw)
@@ -282,13 +250,13 @@ def prepare_prose(
         if retention < MIN_CHAR_RETENTION:
             starved.append(retention)
         StoredProse(
-            gutenberg_id=gutenberg_id,
+            text_id=text_id,
             label=preprocessor.label,
             text=prose.text,
             sentence_ends=prose.sentence_ends,
             retention=retention,
             settings=preprocessor.settings,
-        ).save(destination / f"{gutenberg_id}.json")
+        ).save(destination / f"{text_id}.json")
         written += 1
 
     _report_retention(starved, empty, written, preprocessor.label)
@@ -342,11 +310,11 @@ def score_corpus(
     destination = ensure_dir(surprisal_dir(run.save()))
     source = prose.directory
     scored = 0
-    for value in tqdm(corpus["gutenberg_id"], desc="scoring", unit="book"):
-        gutenberg_id = int(str(value))
+    for value in tqdm(corpus["text_id"], desc="scoring", unit="book"):
+        text_id = int(str(value))
         document = _load_or_score(
-            destination / f"{gutenberg_id}.npz",
-            source / f"{gutenberg_id}.json",
+            destination / f"{text_id}.npz",
+            source / f"{text_id}.json",
             scorer,
             force=force,
         )
@@ -396,11 +364,11 @@ def _load_or_score(
     if stored.retention < MIN_CHAR_RETENTION:
         logger.warning(
             "%d keeps only %.0f%% of its characters as prose; not scoring it",
-            stored.gutenberg_id,
+            stored.text_id,
             100 * stored.retention,
         )
         return None
 
-    document = scorer.score(stored.text, doc_id=str(stored.gutenberg_id))
+    document = scorer.score(stored.text, doc_id=str(stored.text_id))
     document.save(path)
     return document
