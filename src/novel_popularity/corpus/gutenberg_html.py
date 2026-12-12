@@ -23,7 +23,7 @@ from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v5"
+EXTRACTION_VERSION: Final = "html-body-v10"
 """Part of the preprocessing label: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -99,15 +99,43 @@ _NOTE_KINDS: Final = {
 _EMPTY_BRACKETS: Final = re.compile(r"\[\s*\]")
 """What a footnote anchor leaves behind when it was ``[<a>1</a>]``."""
 
-_THE_END: Final = re.compile(r"^\s*(?:the\s+end|finis)\W*$", re.IGNORECASE)
-_LISTING: Final = re.compile(
-    r"\bprice\b|\b\d+(?:mo|vo)\b|\b(?:cloth|boards|postpaid|post-paid)\b|\$\s?\d|"
-    r"\b\d+s\.\s?(?:\d+d\.)?|\bprinted by\b|\bpublishers?\b",
+_THE_END: Final = re.compile(r"^\W*(?:the\s+end|finis)\W*$", re.IGNORECASE)
+"""``THE END``, ``[The End]``: the work has ended."""
+_END_OF: Final = re.compile(
+    r"^\[?(?:the\s+)?end\s+of\s+(?!(?:the\s+)?(?:\w+\s+)?(?:volume|vol|book|part|chapter|letter|"
+    r"day|act|canto|section|series)\b)(?:[^\"\u201c\u201d\s]+\s*){1,10}\]?$",
     re.IGNORECASE,
 )
-"""Prices, formats and imprints: the vocabulary of a publisher's catalogue."""
+"""``End of THE MONASTERY.`` ends the work; ``END OF VOLUME IV.`` or ``The End of the First
+Letter.`` ends a division within it."""
+_END_OF_SHARE: Final = 0.1
+"""Unlike ``THE END``, ``End of ...`` titles a division often enough to need little after it."""
+_AFTERWORD: Final = re.compile(
+    r"^\W*transcriber|\bpage\b.*\bchanged\s+to\b", re.IGNORECASE | re.DOTALL
+)
+"""A transcriber's note or an erratum list: nothing after it is the work."""
+_IMPRINT: Final = re.compile(
+    r"(?i:\bprinted\s+by\b|\bpublishers?\b|\bprinters?\b|\bu\s*\.\s*s\s*\.\s*a\b)"
+    r"|\b[A-Z][\w']+\s+Press\b"
+    r"|\b[A-Z][\w.'&]*\s+(?:Company|Co\.|Limited|Ltd)\b"
+)
+"""``Printed by Cassell & Company``, ``The Riverside Press``; not a sentence about the press."""
+_MAX_IMPRINT_WORDS: Final = 25
+_TAIL_SHARE: Final = 0.25
+"""Back matter follows the work: an end marker earlier than this is a division within it."""
+_NAVIGATION: Final = re.compile(r"^(?:\s*\|[^|]*\|){3,}\s*$")
+"""``| Chapter 1 | | Chapter 2 | ...``: links back to the chapters, rendered as text."""
+_LISTING: Final = re.compile(
+    r"\bprice\b|\b\d+(?:mo|vo)\b|\b(?:cloth|boards|postpaid|post-paid)\b|\$\s?\d|"
+    r"\b\d+s\.\s?(?:\d+d\.)?|\bprinted by\b|\bpublishers?\b|"
+    r"(?-i:\.\s+[Bb]y\s+(?:[A-Z][\w.\'-]*\s*){1,4}\.?$)",
+    re.IGNORECASE,
+)
+"""Prices, formats, imprints and ``Title. By Author.``: the vocabulary of a book list."""
 _MIN_LISTINGS: Final = 3
 _LISTING_SHARE: Final = 0.2
+_LISTING_WINDOW: Final = 6
+"""A catalogue starts where listings come close together, not at a stray ``price``."""
 _MIN_UNIT_WORDS: Final = 5
 """Short lines just before a catalogue (``LONDON:``) go with it."""
 
@@ -436,22 +464,64 @@ def _strip_notes(paragraphs: list[str], removed: Counter[str]) -> list[str]:
                 cursor = len(paragraph)
         text = _EMPTY_BRACKETS.sub("", "".join(pieces))
         text = _tidy_lines(text)
-        if any(ch.isalnum() for ch in text):
+        if _NAVIGATION.match(text):
+            removed["navigation"] += len(text)
+        elif any(ch.isalnum() for ch in text):
             kept.append(text)
     return kept
 
 
+def _is_label(line: str) -> bool:
+    """A short line that does not read as a sentence: ``LONDON:``, not ``And we did.``"""
+    stripped = line.strip()
+    reads_as_sentence = bool(_SENTENCE_END.search(stripped)) and any(
+        ch.islower() for ch in stripped
+    )
+    return len(stripped.split()) < _MIN_UNIT_WORDS and not reads_as_sentence
+
+
 def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[str]:
-    """End the last chapter at ``THE END`` or where a run of publisher's listings begins."""
-    end = next((i for i, p in enumerate(paragraphs) if _THE_END.match(p)), len(paragraphs))
+    """End the last chapter where the work ends and back matter that has no heading begins.
+
+    At ``THE END``, a transcriber's note or an erratum in the chapter's last quarter (an
+    undivided work is one chapter, so a note at its head or ``End of the First Day`` inside
+    it must not end it); at a run of publisher's listings; then imprint lines at the end.
+    """
+    starts = [sum(len(p) for p in paragraphs[:i]) for i in range(len(paragraphs))]
+    total = sum(len(p) for p in paragraphs)
+    late = [start >= (1 - _TAIL_SHARE) * total for start in starts]
+    early_notes = [i for i, p in enumerate(paragraphs) if not late[i] and _AFTERWORD.search(p)]
+    end = next(
+        (
+            i
+            for i, p in enumerate(paragraphs)
+            if late[i]
+            and (
+                _THE_END.match(p)
+                or _AFTERWORD.search(p)
+                or (_END_OF.match(p) and total - starts[i] - len(p) <= _END_OF_SHARE * total)
+            )
+        ),
+        len(paragraphs),
+    )
+    removed["transcriber's note"] += sum(len(paragraphs[i]) for i in early_notes)
+    paragraphs = [p for i, p in enumerate(paragraphs) if i not in set(early_notes)]
+    end -= sum(1 for i in early_notes if i < end)
     listing = [bool(_LISTING.search(p)) for p in paragraphs[:end]]
     for start in (i for i, is_listing in enumerate(listing) if is_listing):
         tail = listing[start:]
-        if sum(tail) >= _MIN_LISTINGS and sum(tail) >= _LISTING_SHARE * len(tail):
+        dense = sum(tail[:_LISTING_WINDOW]) >= _MIN_LISTINGS
+        if dense and sum(tail) >= _LISTING_SHARE * len(tail):
             end = start
-            while end > 0 and len(paragraphs[end - 1].split()) < _MIN_UNIT_WORDS:
+            while end > 0 and _is_label(paragraphs[end - 1]):
                 end -= 1
             break
+    while (
+        end > 0
+        and (_IMPRINT.search(paragraphs[end - 1]) or _BYLINE.match(paragraphs[end - 1]))
+        and len(paragraphs[end - 1].split()) < _MAX_IMPRINT_WORDS
+    ):
+        end -= 1
     removed["trailing matter"] += sum(len(p) for p in paragraphs[end:])
     return paragraphs[:end]
 

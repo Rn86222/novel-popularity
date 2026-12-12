@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import pytest
+
 from novel_popularity.corpus.gutenberg_html import GutenbergHtmlProse, extract_body
 from novel_popularity.corpus.prose import Span
 
@@ -21,6 +23,10 @@ FOOTER = (
 
 def book(body: str) -> str:
     return f"<html><head><title>t</title></head><body>{HEADER}{body}{FOOTER}</body></html>"
+
+
+ENDING = " ".join(["The story ends here, long after it began."] * 10)
+"""A last chapter of realistic length: back matter is cut only in its last quarter."""
 
 
 def paragraphs(body: str) -> list[str]:
@@ -128,8 +134,8 @@ class TestBackMatter:
         assert titles(body) == ["I."]
 
     def test_the_end_closes_the_last_chapter(self) -> None:
-        body = "<h2>CHAPTER I</h2><p>The story ends.</p><p>THE END.</p><p>Printed in Bavaria.</p>"
-        assert paragraphs(body) == ["The story ends."]
+        body = f"<h2>CHAPTER I</h2><p>{ENDING}</p><p>THE END.</p><p>Printed in Bavaria.</p>"
+        assert paragraphs(body) == [ENDING]
 
     def test_a_publishers_catalogue_without_headings_is_cut(self) -> None:
         catalogue = "".join(
@@ -285,3 +291,71 @@ def test_story_divisions_are_separate_works() -> None:
         "<h2>Story 2.</h2><h3>Chapter One.</h3><p>B.</p>"
     )
     assert extract_body(book(body)).restarts_under_new_title == 1
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "<p>Transcriber\u2019s Note: This story appeared in Adventure magazine.</p>",
+        "<p>End of THE MONASTERY.</p><p>Printed by Cassell &amp; Company.</p>",
+        "<p>Page 204 raised some cain changed to raised some Cain</p>",
+        "<p>| Chapter 1 | | Chapter 2 | | Chapter 3 |</p>",
+        "<p>GROSSET &amp; DUNLAP, Publishers</p>",
+        "<p>Write for a Complete List of A. L. Burt Company\u2019s Popular Copyright Fiction</p>",
+        "<p>By MARY CATHERINE CROWLEY\nAuthor of \u201cA Daughter of New France\u201d</p>",
+        "<p>Note: I have made the following changes. PAGE LINE ORIGINAL CHANGED TO</p>",
+    ],
+)
+def test_back_matter_without_a_heading_is_cut(tail: str) -> None:
+    assert paragraphs(f"<h2>CHAPTER I</h2><p>{ENDING}</p>{tail}") == [ENDING]
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "\u201cEnd of the world!\u201d said he.",
+        "He read about it in the press next morning.",
+        "He left the house. by the river.",
+    ],
+)
+def test_a_closing_sentence_that_looks_like_back_matter_is_kept(last: str) -> None:
+    assert paragraphs(f"<h2>CHAPTER I</h2><p>It began.</p><p>{last}</p>") == ["It began.", last]
+
+
+def test_a_transcribers_note_at_the_head_of_an_undivided_work_does_not_end_it() -> None:
+    story = "The ship came down on the red plain. " * 12
+    body = f"<p>Transcriber's Note: This etext was produced from Astounding.</p><p>{story}</p>"
+    assert paragraphs(body) == [story.strip()]
+
+
+def test_an_end_marker_inside_the_work_does_not_end_it() -> None:
+    day = "The company told tales in the garden. " * 12
+    body = f"<p>{day}</p><p>End of the First Day.</p><p>{day}</p><p>{day}</p><p>{day}</p>"
+    assert len(paragraphs(body)) == 5
+
+
+def test_a_stray_price_in_dialogue_does_not_start_a_catalogue() -> None:
+    # Sudden Jim (44079): the story went on after this line, then ended in advertisements.
+    story = [f"<p>Jim went on with the story, line {i}.</p>" for i in range(20)]
+    ads = "".join(
+        f"<p>The Ranch Girls, volume {i}. Cloth, 12mo. Price $1.25.</p>" for i in range(8)
+    )
+    opening = "<p>\u201cHis price was exorbitant,\u201d he shouted.</p>"
+    body = f"<h2>CHAPTER I</h2>{opening}{''.join(story)}{ads}"
+    assert len(paragraphs(body)) == 21
+
+
+@pytest.mark.parametrize("marker", ["END OF VOLUME IV.", "The End of the First Letter."])
+def test_the_end_of_a_division_does_not_end_the_work(marker: str) -> None:
+    rest = "".join(f"<p>{ENDING}</p>" for _ in range(2))
+    body = f"<h2>CHAPTER I</h2>{rest * 4}<p>{marker}</p>{rest}"
+    assert len(paragraphs(body)) == 11
+
+
+def test_a_short_last_sentence_is_not_taken_for_a_catalogue_label() -> None:
+    # When I Was Czar (63320): the last line of the story sat right above the advertisements.
+    ads = "".join(
+        f"<p>The Ranch Girls, volume {i}. Cloth, 12mo. Price $1.25.</p>" for i in range(8)
+    )
+    body = f"<h2>CHAPTER I</h2><p>{ENDING}</p><p>And we did.</p><p>LONDON:</p>{ads}"
+    assert paragraphs(body) == [ENDING, "And we did."]
