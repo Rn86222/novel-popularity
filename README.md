@@ -42,7 +42,7 @@ rye run check       # lint + typecheck + test
 rye run test -m gpu # 実モデルを使う統合テスト
 
 # surprisal の系列を作る（詳細は docs/PIPELINE.md）
-rye run python scripts/fetch_gutenberg_html.py --n-books 200   # Gutenberg の HTML を rsync ミラーから取得
+rye run python scripts/fetch_gutenberg_html.py --all   # 選択の候補すべての HTML を rsync ミラーから取得
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200
 rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文・段落・章ごとに集計
