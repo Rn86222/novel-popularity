@@ -58,9 +58,29 @@ class TestBody:
     def test_a_bare_numeral_heading_is_a_chapter(self) -> None:
         assert titles("<h2>I.</h2><p>One.</p><h2>II.</h2><p>Two.</p>") == ["I.", "II."]
 
-    def test_a_book_without_chapter_headings_is_refused(self) -> None:
+    def test_an_undivided_work_is_extracted_without_chapters(self) -> None:
+        # Title page lines are short; the work opens with a paragraph of prose.
+        opening = "It was late. " * 20
+        body = f"<h1>THE SNOW WITCH</h1><p>NEW YORK</p><p>{opening}</p><p>She left.</p>"
+        extraction = extract_body(book(body))
+        assert not extraction.chaptered
+        assert [p for _, ps in extraction.chapters for p in ps] == [opening.strip(), "She left."]
+
+    def test_dialogue_before_the_first_long_paragraph_is_kept(self) -> None:
+        opening = "It was late. " * 20
+        body = f"<h1>THE SNOW WITCH</h1><p>NEW YORK</p><p>\u201cHi!\u201d</p><p>{opening}</p>"
+        assert paragraphs(body) == ["\u201cHi!\u201d", opening.strip()]
+
+    def test_an_undivided_work_is_its_largest_stretch_between_matter_headings(self) -> None:
+        # Idealia (67641): an unheaded note, a preface, then the story.
+        note = "This story was written by a friend. " * 6
+        story = "It was a bright morning in Resthaven. " * 30
+        body = f"<p>{note}</p><h2>PREFACE</h2><p>{note}</p><h2>IDEALIA</h2><p>{story}</p>"
+        assert paragraphs(body) == [story.strip()]
+
+    def test_a_book_without_prose_is_refused(self) -> None:
         extraction = extract_body(book("<h2>The Snow Witch.</h2><p>Once upon a time.</p>"))
-        assert extraction.failure == "no chapter headings"
+        assert extraction.failure == "no prose"
         assert extraction.chapters == ()
 
     def test_a_subheading_inside_a_chapter_does_not_split_it(self) -> None:
@@ -72,12 +92,39 @@ class TestBody:
 
 
 class TestBackMatter:
-    def test_listings_after_the_last_chapter_heading_are_dropped(self) -> None:
+    def test_another_work_after_the_last_chapter_is_dropped(self) -> None:
+        # From 14882: the publisher's notices of the author's other books.
         body = (
             "<h2>CHAPTER I</h2><p>The story ends.</p>"
-            "<h2>Another Book</h2><p>A thrilling tale.</p><p>12mo. Cloth. $1.25</p>"
+            "<h2>The Wilderness Castaways</h2><h5>By DILLON WALLACE</h5>"
+            "<p>A thrilling tale of the north.</p>"
         )
         assert paragraphs(body) == ["The story ends."]
+
+    def test_a_titled_section_after_the_last_numbered_one_is_kept(self) -> None:
+        # The Shaving of Shagpat: BOOK I, then titled sections of the same story.
+        body = "<h2>BOOK I</h2><p>It began.</p><h2>THE BETROTHAL</h2><p>It went on.</p>"
+        assert paragraphs(body) == ["It began.", "It went on."]
+
+    def test_an_unmarked_first_chapter_is_kept_when_numbering_starts_at_two(self) -> None:
+        # Magazine stories such as The Soul Eaters open chapter I under the title.
+        body = (
+            "<h1>THE SOUL EATERS</h1><p>It began.</p>"
+            "<h2>II</h2><p>It went on.</p><h2>III</h2><p>It ended.</p>"
+        )
+        assert paragraphs(body) == ["It began.", "It went on.", "It ended."]
+
+    def test_the_body_starts_at_the_chapter_that_begins_the_numbering(self) -> None:
+        # In the volcano's mouth (68164): the sequel's last chapter is quoted up front.
+        body = (
+            "<h2>Chapter XXXII. All's Well</h2><p>Teaser.</p>"
+            "<h2>CHAPTER I.</h2><p>It began.</p><h2>CHAPTER II.</h2><p>It ended.</p>"
+        )
+        assert paragraphs(body) == ["It began.", "It ended."]
+
+    def test_a_bare_number_out_of_sequence_is_not_a_chapter(self) -> None:
+        body = "<h2>L. FRANK BAUM</h2><p>Author of Oz.</p><h2>I.</h2><p>Dorothy woke.</p>"
+        assert titles(body) == ["I."]
 
     def test_the_end_closes_the_last_chapter(self) -> None:
         body = "<h2>CHAPTER I</h2><p>The story ends.</p><p>THE END.</p><p>Printed in Bavaria.</p>"
@@ -130,6 +177,10 @@ class TestInlineNoise:
     def test_a_thought_break_is_not_a_paragraph(self) -> None:
         assert self.chapter("<p>One.</p><p>* * *</p><p>Two.</p>") == ["One.", "Two."]
 
+    def test_a_drop_capital_drawn_as_an_image_is_restored(self) -> None:
+        inner = '<div class="figleft"><img alt="T" src="t.jpg"></div><p>here was once.</p>'
+        assert self.chapter(inner) == ["There was once."]
+
     def test_a_drop_cap_is_joined_to_its_word(self) -> None:
         assert self.chapter('<p><span class="dropcap">T</span>HERE was once.</p>') == [
             "THERE was once."
@@ -163,9 +214,27 @@ class TestPreprocessor:
     def test_a_refused_book_yields_no_text_and_says_why(self) -> None:
         prose = GutenbergHtmlProse(Whole()).to_prose(book("<p>No headings.</p>"))
         assert prose.text == ""
-        assert prose.report["failure"] == "no chapter headings"
+        assert prose.report["failure"] == "no prose"
+
+    def test_an_undivided_work_claims_no_chapters(self) -> None:
+        prose = GutenbergHtmlProse(Whole()).to_prose(book(f"<p>{'It was late. ' * 20}</p>"))
+        assert prose.chapters == ()
+        assert len(prose.paragraphs) == 1
 
 
 def test_chapters_written_as_paragraphs_are_found() -> None:
     body = '<p class="chapter">CHAPTER I.</p><p>One.</p><p>CHAPTER II.</p><p>Two.</p>'
     assert titles(body) == ["CHAPTER I.", "CHAPTER II."]
+
+
+def test_a_heading_linked_back_to_the_contents_keeps_its_text() -> None:
+    # Files generated by docutils (The Postmaster, 37482).
+    body = '<h2><a class="toc-backref" href="#id1">CHAPTER I</a></h2><p>It began.</p>'
+    assert titles(body) == ["CHAPTER I"]
+
+
+def test_prose_under_a_contents_heading_whose_list_was_a_table_is_kept() -> None:
+    # Doctor Rabbit (18667): the list of illustrations is a table, and no heading follows.
+    story = "Doctor Rabbit went out one morning. " * 12
+    body = f"<h2>Illustrations</h2><table><tr><td>A</td></tr></table><p>Hi there.</p><p>{story}</p>"
+    assert paragraphs(body) == ["Hi there.", story.strip()]

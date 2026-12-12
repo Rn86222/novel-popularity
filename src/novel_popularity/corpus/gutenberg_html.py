@@ -5,6 +5,7 @@ Rules and their grounds are in docs/PIPELINE.md.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 from collections import Counter
@@ -12,16 +13,17 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Protocol
 
+from lxml import etree
 from lxml import html as lxml_html
 from lxml.html import HtmlElement
 
-from .chapter_markers import is_chapter_marker
+from .chapter_markers import chapter_number, has_description, is_chapter_marker
 from .prose import Prose, Span, assemble
 from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v2"
+EXTRACTION_VERSION: Final = "html-body-v4"
 """Part of the preprocessing label: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -60,6 +62,13 @@ _NOISE_CLASS_PREFIXES: Final = {
 }
 """Classes the Distributed Proofreaders and Gutenberg stylesheets give to non-narrative text."""
 
+_LINKS: Final = frozenset({"a", "span"})
+
+_CONTENTS_LINK: Final = re.compile(
+    r"^\W*(?:(?:back|return|go)\s+to\s+)?(?:the\s+)?(?:table\s+of\s+)?contents\W*$", re.IGNORECASE
+)
+"""A link back to the contents, which some files put inside every chapter heading."""
+
 _FOOTNOTE_MARKER: Final = re.compile(r"^\s*\[?\s*(\d{1,3}|[A-Za-z*†‡§])\s*\]?\s*$")
 
 _MATTER_HEADING: Final = re.compile(
@@ -71,6 +80,9 @@ _MATTER_HEADING: Final = re.compile(
     re.IGNORECASE,
 )
 """A heading of front or back matter."""
+
+_BYLINE: Final = re.compile(r"^by\s+\S", re.IGNORECASE)
+"""``By Jack London``: past the last chapter it opens another work, often an advertisement."""
 
 
 _NOTE_OPENING: Final = re.compile(
@@ -110,6 +122,17 @@ class Section:
 
     headings: list[Heading]
     paragraphs: list[str] = field(default_factory=list)
+    is_chapter: bool = False
+    """Set by :func:`_mark_chapters`, which checks numbering across sections."""
+
+    @property
+    def marker(self) -> str | None:
+        """The first heading that names a chapter, if any."""
+        return next((h.text for h in self.headings if is_chapter_marker(h.text)), None)
+
+    @property
+    def is_byline(self) -> bool:
+        return any(_BYLINE.match(h.text) for h in self.headings)
 
     @property
     def title(self) -> str:
@@ -120,12 +143,9 @@ class Section:
         return min((h.level for h in self.headings), default=7)
 
     @property
-    def is_chapter(self) -> bool:
-        return any(is_chapter_marker(h.text) for h in self.headings)
-
-    @property
     def is_matter(self) -> bool:
-        return any(_MATTER_HEADING.match(h.text) for h in self.headings)
+        """Front or back matter, unless a heading also names a chapter."""
+        return self.marker is None and any(_MATTER_HEADING.match(h.text) for h in self.headings)
 
 
 @dataclass(frozen=True)
@@ -138,6 +158,12 @@ class Extraction:
     removed_chars: dict[str, int]
     dropped_sections: tuple[str, ...]
     failure: str | None = None
+    markers: tuple[tuple[str, int | None, bool], ...] = ()
+    """Each kept chapter's marker: its text, number, and whether it names its division."""
+    bylines_in_body: int = 0
+    """Headings such as ``By Jack London`` between the first and last chapter."""
+    chaptered: bool = True
+    """False when no heading names a chapter: the body is then one undivided run of text."""
 
 
 def extract_body(document: str) -> Extraction:
@@ -145,26 +171,38 @@ def extract_body(document: str) -> Extraction:
     body = _body(document)
     source_chars = len(_collapse(body.text_content()))
     removed = Counter[str]()
+    _restore_drop_capitals(body)
     _drop_noise(body, removed)
 
     sections = list(_sections(body))
-    first = next((i for i, s in enumerate(sections) if s.is_chapter), None)
+    _mark_chapters(sections)
+    first = _first_chapter(sections)
+    chaptered = first is not None
     if first is None:
-        return Extraction(
-            (),
-            source_chars,
-            dict(removed),
-            tuple(s.title for s in sections),
-            failure="no chapter headings",
-        )
-
-    last = max(i for i, s in enumerate(sections) if s.is_chapter)
-    chapter_level = sections[first].level
+        run = _largest_run(sections)
+        opening = None if run is None else _opening_section(sections, *run)
+        if run is None or opening is None:
+            return Extraction(
+                (),
+                source_chars,
+                dict(removed),
+                tuple(s.title for s in sections),
+                failure="no prose",
+            )
+        sections[opening].paragraphs = _from_opening(sections[opening].paragraphs)
+        dropped_undivided = [s.title for s in sections[:opening]] + [
+            s.title for s in sections[run[1] :]
+        ]
+        sections = sections[opening : run[1]]
+        first = 0
+    elif chapter_number(sections[first].marker or "") == _UNMARKED_FIRST + 1:
+        first = _unmarked_first_chapter(sections, first)
+    last = max((i for i, s in enumerate(sections) if s.is_chapter), default=first)
     kept: list[Section] = []
-    dropped = [s.title for s in sections[:first]]
+    dropped = [s.title for s in sections[:first]] if chaptered else dropped_undivided
     for index in range(first, len(sections)):
         section = sections[index]
-        if index > last and (section.is_matter or section.level <= chapter_level):
+        if index > last and (section.is_matter or (chaptered and section.is_byline)):
             dropped.extend(s.title for s in sections[index:])
             break
         if section.is_matter:
@@ -173,20 +211,129 @@ def extract_body(document: str) -> Extraction:
             kept.append(section)
 
     chapters: list[tuple[str, list[str]]] = []
+    markers: list[tuple[str, int | None, bool]] = []
     for section in kept:
-        if section.is_chapter or not chapters:
-            chapters.append((section.title, []))
+        if (chaptered and section.is_chapter) or not chapters:
+            chapters.append((section.title if chaptered else "", []))
+            marker = section.marker or section.title
+            markers.append((marker, chapter_number(marker), has_description(marker)))
         chapters[-1][1].extend(_strip_notes(section.paragraphs, removed))
     if chapters:
         title, paragraphs = chapters[-1]
         chapters[-1] = (title, _cut_trailing_matter(paragraphs, removed))
 
+    nonempty = [i for i, (_, paragraphs) in enumerate(chapters) if paragraphs]
     return Extraction(
-        chapters=tuple((title, tuple(paragraphs)) for title, paragraphs in chapters if paragraphs),
+        chapters=tuple((chapters[i][0], tuple(chapters[i][1])) for i in nonempty),
         source_chars=source_chars,
         removed_chars=dict(removed),
         dropped_sections=tuple(dropped),
+        markers=tuple(markers[i] for i in nonempty) if chaptered else (),
+        bylines_in_body=sum(s.is_byline for s in kept),
+        chaptered=chaptered,
     )
+
+
+_UNMARKED_FIRST: Final = 1
+"""Many stories open chapter I straight after the title and number from II."""
+_MAX_SKIPPED_NUMBERS: Final = 1
+"""A bare number may skip one chapter, as Chapter Captor's missing-chapter search allows."""
+
+
+_MIN_OPENING_WORDS: Final = 40
+"""Title pages and imprints are short lines; a work opens with a paragraph of prose."""
+
+
+def _first_chapter(sections: list[Section]) -> int | None:
+    """The chapter the body starts at: the first with text that can begin a numbered run.
+
+    A contents list written as chapter headings has no text under each entry, and a
+    sequel's teaser (``Chapter XXXII``) or a series number (``Book VI``) cannot begin one.
+    """
+    with_text = [i for i, s in enumerate(sections) if s.is_chapter and s.paragraphs]
+    for index in with_text:
+        number = chapter_number(sections[index].marker or "")
+        if number is None or number <= _UNMARKED_FIRST + 1:
+            return index
+    return with_text[0] if with_text else None
+
+
+def _largest_run(sections: list[Section]) -> tuple[int, int] | None:
+    """``[start, end)`` of the run of sections between matter headings with the most words.
+
+    An undivided work is its book's largest stretch of text; front and back matter
+    headings bound it, while letter or scene headings inside it do not.
+    """
+    best: tuple[int, int] | None = None
+    best_words = 0
+    start = 0
+    for end in [*(i for i, s in enumerate(sections) if s.is_matter), len(sections)]:
+        words = sum(len(p.split()) for s in sections[start:end] for p in s.paragraphs)
+        if words > best_words:
+            best, best_words = (start, end), words
+        start = end + 1
+    return best
+
+
+def _opening_section(sections: list[Section], start: int, end: int) -> int | None:
+    """The first section of the run that holds a paragraph of prose."""
+    for index in range(start, end):
+        if any(len(p.split()) >= _MIN_OPENING_WORDS for p in sections[index].paragraphs):
+            return index
+    return None
+
+
+_SENTENCE_END: Final = re.compile(r"[.!?\u2026][\"'\u201d\u2019)\]]*$|[\"'\u201d\u2019]$")
+
+
+def _from_opening(paragraphs: list[str]) -> list[str]:
+    """Drop title-page lines before the first paragraph of prose.
+
+    Lines just before it that read as sentences (``"Hi!"``) are part of the work.
+    """
+    start = next(i for i, p in enumerate(paragraphs) if len(p.split()) >= _MIN_OPENING_WORDS)
+    while start > 0:
+        line = paragraphs[start - 1].strip()
+        if not (_SENTENCE_END.search(line) and any(ch.islower() for ch in line)):
+            break
+        start -= 1
+    return paragraphs[start:]
+
+
+def _unmarked_first_chapter(sections: list[Section], second: int) -> int:
+    """The section holding chapter I when the numbering starts at II, made a chapter."""
+    for index in range(second - 1, -1, -1):
+        section = sections[index]
+        if section.is_matter:
+            break
+        if section.paragraphs:
+            section.is_chapter = True
+            return index
+    return second
+
+
+def _mark_chapters(sections: list[Section]) -> None:
+    """Accept a bare-number marker only where it starts or continues a numbered run.
+
+    ``CHAPTER IV`` names its division and is always accepted; ``L. FRANK BAUM``,
+    ``522 Broadway.`` and ``Seventh Thousand.`` fit no run and are not chapters.
+    """
+    previous: int | None = None
+    for section in sections:
+        marker = section.marker
+        if marker is None:
+            continue
+        number = chapter_number(marker)
+        fits = (
+            has_description(marker)
+            or number is None
+            or number == 1
+            or (previous is None and number == _UNMARKED_FIRST + 1)
+            or (previous is not None and previous < number <= previous + 1 + _MAX_SKIPPED_NUMBERS)
+        )
+        if fits:
+            section.is_chapter = True
+            previous = number if number is not None else previous
 
 
 def _tidy_lines(text: str) -> str:
@@ -272,6 +419,33 @@ def _body(document: str) -> HtmlElement:
     return body
 
 
+def _restore_drop_capitals(body: HtmlElement) -> None:
+    """Put back the first letter of a paragraph that an image shows as a drop capital.
+
+    ``<img alt="T">`` followed by ``here was once`` reads ``There was once``; the image
+    itself is then dropped as an illustration.
+    """
+    for image in body.iter("img"):
+        letter = (image.get("alt") or "").strip()
+        if len(letter) != 1 or not letter.isalpha():
+            continue
+        following = image.xpath("following::text()[normalize-space()][1]")
+        if not following:
+            continue
+        text = following[0]
+        # lxml returns text nodes as str subclasses that know their element.
+        if not isinstance(text, etree._ElementUnicodeResult) or not text.lstrip()[:1].islower():
+            continue
+        holder = text.getparent()
+        if holder is None:
+            continue
+        restored = letter + text.lstrip()
+        if text.is_tail:
+            holder.tail = restored
+        else:
+            holder.text = restored
+
+
 def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:
     for element in list(body.iter()):
         if not isinstance(element.tag, str) or element.getparent() is None:
@@ -288,8 +462,13 @@ def _noise_kind(element: HtmlElement) -> str | None:
         return "table" if tag == "table" else "illustration" if tag != "hr" else "rule"
     classes = (element.get("class") or "").lower().split()
     for kind, prefixes in _NOISE_CLASS_PREFIXES.items():
+        if kind == "table of contents" and tag in _LINKS:
+            # docutils wraps each chapter heading's text in <a class="toc-backref">.
+            continue
         if any(c.startswith(prefixes) for c in classes):
             return kind
+    if tag == "a" and _CONTENTS_LINK.match(element.text_content()):
+        return "navigation"
     if tag in ("a", "sup") and _FOOTNOTE_MARKER.match(element.text_content()):
         href = element.get("href") or "".join(a.get("href") or "" for a in element.iter("a"))
         if href.startswith("#"):
@@ -297,7 +476,33 @@ def _noise_kind(element: HtmlElement) -> str | None:
     return None
 
 
+_LIST_HEADING: Final = re.compile(
+    r"^(?:(?:table of )?contents|list of|illustrations)\b", re.IGNORECASE
+)
+"""Matter that is a list of short lines, unlike a preface."""
+
+
 def _sections(body: HtmlElement) -> Iterator[Section]:
+    for section in _raw_sections(body):
+        yield from _end_lists_at_prose(section)
+
+
+def _end_lists_at_prose(section: Section) -> Iterator[Section]:
+    """Split prose off a contents or illustrations section whose list was a dropped table."""
+    is_list = section.headings and all(
+        _LIST_HEADING.match(h.text) or not h.text for h in section.headings[:1]
+    )
+    long = [i for i, p in enumerate(section.paragraphs) if len(p.split()) >= _MIN_OPENING_WORDS]
+    if not is_list or not long:
+        yield section
+        return
+    prose = _from_opening(section.paragraphs)
+    cut = len(section.paragraphs) - len(prose)
+    yield Section(headings=section.headings, paragraphs=section.paragraphs[:cut])
+    yield Section(headings=[], paragraphs=prose)
+
+
+def _raw_sections(body: HtmlElement) -> Iterator[Section]:
     current = Section(headings=[])
     for kind, level, text in _blocks(body):
         if kind == "heading":
@@ -439,14 +644,17 @@ class GutenbergHtmlProse:
         report: dict[str, object] = {
             "removed_chars": extraction.removed_chars,
             "dropped_sections": list(extraction.dropped_sections),
+            "chaptered": extraction.chaptered,
+            "bylines_in_body": extraction.bylines_in_body,
         }
         if extraction.failure is not None:
             logger.warning("no body extracted: %s", extraction.failure)
             report["failure"] = extraction.failure
             return Prose("", (), (), (), extraction.source_chars, report)
-        return assemble(
+        prose = assemble(
             extraction.chapters,
             self._segmenter,
             source_chars=extraction.source_chars,
             report=report,
         )
+        return prose if extraction.chaptered else dataclasses.replace(prose, chapters=())

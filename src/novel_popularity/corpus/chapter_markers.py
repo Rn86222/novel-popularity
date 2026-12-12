@@ -91,11 +91,15 @@ _NUMBER_ALONE: Final = re.compile(
     rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*{_NUMBER}\s*{_PUNCTUATION}\s*$"
 )
 _NUMBER_THEN_TITLE: Final = re.compile(
-    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*{_NUMBER}\s*{_PUNCTUATION}\s+[\"'\u201c\u2018(\[A-Z]"
+    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*{_NUMBER}(?:\s*[.:\u2014\u2013-]+\s*|\s+)[\"'\u201c\u2018(\[A-Z]"
 )
 _FIGURE_ALONE: Final = re.compile(
-    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*(?:{_ROMAN_UPPER}|{_DIGITS})(?![A-Za-z0-9])\s*{_PUNCTUATION}\s*$"
+    rf"^{_PAGE_ANCHOR}(?:{_ROMAN_UPPER}|{_DIGITS})(?![A-Za-z0-9])\s*[.:\u2014\u2013-]?\s*$"
 )
+_DESCRIPTION_IN_PARAGRAPH: Final = re.compile(
+    rf"^{_PAGE_ANCHOR}{_DESCRIPTION}[.:]?\s*{_NUMBER}\s*(?:[.:\u2014\u2013-]|$)"
+)
+"""``CHAPTER I.`` or ``CHAPTER I.—THE START``, not dialogue such as ``Chap I 'ad a row``."""
 _NARRATIVE_DIVISION: Final = re.compile(rf"^{_PAGE_ANCHOR}\W*(?i:prologue|epilogue|proem)\b")
 """Not in Chapter Captor's rules; part of the narrative all the same."""
 
@@ -103,12 +107,58 @@ _NARRATIVE_DIVISION: Final = re.compile(rf"^{_PAGE_ANCHOR}\W*(?i:prologue|epilog
 def is_chapter_marker(text: str, *, in_paragraph: bool = False) -> bool:
     """Whether ``text`` names a chapter: ``CHAPTER THE SECOND``, ``XII.``, ``IV. The Spy``.
 
-    In a plain paragraph a number must stand alone as figures: ``One.`` and ``I did.``
-    there are dialogue, not headings.
+    A plain paragraph must hold only the number, as figures, or a description word and
+    a number followed by punctuation: ``One.``, ``"I!"`` and ``I did.`` there are dialogue.
     """
     stripped = " ".join(text.split())
-    if _WITH_DESCRIPTION.match(stripped) or _NARRATIVE_DIVISION.match(stripped):
+    if _NARRATIVE_DIVISION.match(stripped):
         return True
     if in_paragraph:
-        return bool(_FIGURE_ALONE.match(stripped))
-    return bool(_NUMBER_ALONE.match(stripped) or _NUMBER_THEN_TITLE.match(stripped))
+        return bool(_DESCRIPTION_IN_PARAGRAPH.match(stripped) or _FIGURE_ALONE.match(stripped))
+    return bool(
+        _WITH_DESCRIPTION.match(stripped)
+        or _NUMBER_ALONE.match(stripped)
+        or _NUMBER_THEN_TITLE.match(stripped)
+    )
+
+
+def has_description(text: str) -> bool:
+    """Whether the marker names its division (``CHAPTER``, ``BOOK``) rather than a bare number."""
+    stripped = " ".join(text.split())
+    return bool(_WITH_DESCRIPTION.match(stripped) or _NARRATIVE_DIVISION.match(stripped))
+
+
+_FIRST_NUMBER: Final = re.compile(rf"{_NUMBER}")
+_ROMAN_VALUES: Final = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _word_key(word: str) -> str:
+    return re.sub(r"[\s-]+", " ", word.lower()).strip()
+
+
+_WORD_VALUES: Final = {
+    _word_key(word): n for n in range(1, 201) for word in (_cardinal(n), _ordinal(_cardinal(n)))
+}
+
+
+def chapter_number(text: str) -> int | None:
+    """The number a chapter marker carries, or ``None`` for a prologue and the like."""
+    stripped = re.sub(_PAGE_ANCHOR, "", " ".join(text.split()), count=1)
+    stripped = re.sub(rf"^{_PUNCTUATION}\s*(?:{_DESCRIPTION})?{_PUNCTUATION}\s*", "", stripped)
+    match = _FIRST_NUMBER.match(stripped)
+    if match is None or not match.group():
+        return None
+    token = match.group()
+    if token.isdigit():
+        return int(token)
+    if re.fullmatch(r"[ivxlcdm]+", token, re.IGNORECASE):
+        return _roman_value(token.lower())
+    return _WORD_VALUES.get(_word_key(token))
+
+
+def _roman_value(token: str) -> int:
+    total = 0
+    for current, following in zip(token, [*token[1:], ""], strict=True):
+        value = _ROMAN_VALUES[current]
+        total += -value if following and _ROMAN_VALUES[following] > value else value
+    return total
