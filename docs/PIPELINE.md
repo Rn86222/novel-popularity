@@ -4,13 +4,14 @@
 
 ## 流れ
 
-`scripts/compute_surprisal.py` が抽出・前処理・surprisal の計算を順に行う。Gutenberg では、前処理の前に `scripts/fetch_gutenberg_html.py` で本の HTML を取得しておく。どの段も出力をディスクに残し、済んだ分を飛ばすので、途中で止まっても再開できる。
+`scripts/compute_surprisal.py` が抽出・前処理・surprisal の計算を順に行い、`scripts/aggregate_units.py` がその結果を文・段落・章ごとにまとめる。Gutenberg では、前処理の前に `scripts/fetch_gutenberg_html.py` で本の HTML を取得しておく。どの段も出力をディスクに残し、済んだ分を飛ばすので、途中で止まっても再開できる。
 
 | 段 | 出力 | 実行ごとのディレクトリを分ける設定 |
 |---|---|---|
 | 抽出 | `outputs/corpus/<run>/draw.parquet` | コーパス、冊数、seed |
 | 前処理 | `outputs/prose/<run>/<id>.json` | コーパス、前処理 |
 | surprisal の計算 | `outputs/scores/<run>/surprisal/<id>.npz` | モデルとリビジョン、tokenizer、dtype、窓、前処理 |
+| 単位ごとの集計 | `outputs/scores/<run>/units/<id>.parquet` | 集計の規則（`AGGREGATION_VERSION`） |
 
 各ディレクトリの `manifest.json` に設定一式が入る。設定が違う出力は別のディレクトリに入り、混ざらない。
 
@@ -18,6 +19,7 @@
 rye run python scripts/fetch_gutenberg_html.py --n-books 200
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <HF の id> --n-books 200
+rye run python scripts/aggregate_units.py outputs/scores/<run>
 ```
 
 `--shard i --n-shards k` で GPU ごとに分担できる。
@@ -107,6 +109,22 @@ NDC の3桁目が3（`x13`、小説・物語）で、20,000文字以上の作品
 長い本はモデルの文脈長に収まらないので、4,096トークンの窓を 2,048トークンずつずらして surprisal を計算する。各窓の先頭 2,048トークンは文脈としてだけ使い、surprisal を計算しない。
 
 この値は20冊で文脈の長さを変えて決めた。文脈が短いと、窓の先頭ほど surprisal が高くなる偏りが残る（文脈 256 で −0.15 nats、1,024 で −0.07、2,048 で −0.02）。トークンごとの値は文脈を長くするほど変わり続け、収束しない。測定は Qwen3-1.7B-Base で行ったので、モデルを変えるときは測り直すほうがよい。
+
+## 単位ごとの集計
+
+`surprisal/aggregate.py` が、トークンごとの surprisal を文・段落・章ごとにまとめる。1単位1行の表で、列は次のとおり。
+
+| 列 | 中身 |
+|---|---|
+| `surprisal_sum` | 単位内のトークンの surprisal の合計（nats）。連鎖律により −log P(単位 ∣ それより前の本文) にあたる（Meister et al. 2021） |
+| `n_tokens`・`n_chars`・`n_bytes` | 長さ。`n_chars`・`n_bytes` は区切りを含まない単位の本文のもの |
+| `surprisal_per_token`・`surprisal_per_char`・`bits_per_byte` | 合計を長さで割ったもの |
+| `blank_surprisal_sum` | 空白だけのトークン（段落末の改行など）の合計 |
+
+- トークンは、その最後の文字が属する単位に入れる。単位は次の単位の始まりまでを持つので、段落末の改行や文の後の空白は前の単位に入る。文字列の確率はその終わりを含む、という議論（Pimentel & Meister 2024）に沿う。区切りのトークンをどちらに入れるかの慣行は文献に見つからなかったので、`blank_surprisal_sum` を引けば区切りを除いた値になるようにしてある。
+- tokenizer の offset mapping でトークンの位置を得る。保存したトークン ID を再現できない場合は止まる。2026年12月12日に計算した20冊（mGPT と llm-jp-3-1.8b、各10冊）で、ID はすべて再現され、どの単位にも入らないトークンはなく、単位の合計の和は本全体の合計と 10⁻¹⁰ 以内で一致した。2つの単位にまたがるトークンは、mGPT で 961,428個中2個（`.[`）、llm-jp-3 で0個だった。
+- トークンあたりの値は tokenizer によって変わるので、モデルや言語をまたいで比べるには `surprisal_per_char` か `bits_per_byte` を使う（Gao et al. 2020）。長さで割っても長さとの相関は残る（Keller 2004）ので、分析では長さも共変量に入れる必要がある。
+- 先頭のトークンは文脈がなく surprisal を持たないので、それを含む単位（各本の最初の文・段落・章）の `surprisal_per_char` と `bits_per_byte` は NaN にする。
 
 ## これまでに分かっている系列の性質
 

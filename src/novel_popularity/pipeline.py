@@ -11,9 +11,16 @@ from typing import Protocol
 import pandas as pd
 from tqdm import tqdm
 
-from .config import Run, ensure_dir, resolve_run
+from .config import Run, ensure_dir, output_dir, resolve_run
 from .corpus import Chapter, Corpus, Prose, Span
-from .surprisal import HFSurprisalScorer, ScoredDocument, ScoringMetadata
+from .surprisal import (
+    AGGREGATION_VERSION,
+    HFSurprisalScorer,
+    ScoredDocument,
+    ScoringMetadata,
+    aggregate,
+    token_offsets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +97,11 @@ def scoring_run(metadata: ScoringMetadata, *, prose_slug: str, date: str) -> Run
 
 
 def surprisal_dir(run: Run) -> Path:
-    return run.directory / "surprisal"
+    return surprisal_dir_of(run.directory)
+
+
+def surprisal_dir_of(scores: Path) -> Path:
+    return scores / "surprisal"
 
 
 class Preprocessor(Protocol):
@@ -309,3 +320,47 @@ def _load_or_score(
     document.save(path)
     return document
 
+
+def units_dir(scores: Path) -> Path:
+    return scores / "units"
+
+
+def aggregate_units(scores: Path, *, force: bool = False) -> int:
+    """Write one table per book of surprisal per sentence, paragraph and chapter."""
+    from transformers import AutoTokenizer
+
+    settings = json.loads((scores / "manifest.json").read_text(encoding="utf-8"))["settings"]
+    prose = output_dir() / "prose" / str(settings["prose_run"])
+    tokenizer = AutoTokenizer.from_pretrained(
+        settings["tokenizer_id"], revision=settings["model_revision"]
+    )
+    destination = ensure_dir(units_dir(scores))
+    (destination / "manifest.json").write_text(
+        json.dumps({"aggregation": AGGREGATION_VERSION, "prose_run": settings["prose_run"]}),
+        encoding="utf-8",
+    )
+
+    written = 0
+    for path in tqdm(sorted(surprisal_dir_of(scores).glob("*.npz")), desc="units", unit="book"):
+        target = destination / f"{path.stem}.parquet"
+        if target.exists() and not force:
+            continue
+        document = ScoredDocument.load(path)
+        stored = StoredProse.load(prose / f"{path.stem}.json")
+        offsets = token_offsets(tokenizer, stored.text, document.token_ids)
+        levels = {
+            "sentence": list(stored.sentences),
+            "paragraph": list(stored.paragraphs),
+            "chapter": [(c.start, c.end) for c in stored.chapters],
+        }
+        tables = []
+        for level, spans in levels.items():
+            if spans:
+                table = aggregate(document.surprisal, offsets, stored.text, spans)
+                table.insert(0, "level", level)
+                if level == "chapter":
+                    table["title"] = [c.title for c in stored.chapters]
+                tables.append(table)
+        pd.concat(tables, ignore_index=True).to_parquet(target, index=False)
+        written += 1
+    return written

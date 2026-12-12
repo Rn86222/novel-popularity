@@ -45,6 +45,7 @@ rye run test -m gpu # 実モデルを使う統合テスト
 rye run python scripts/fetch_gutenberg_html.py --n-books 200   # Gutenberg の HTML を rsync ミラーから取得
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200
+rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文・段落・章ごとに集計
 
 # Goodreads のダンプを取得する（人気の指標に使う場合）
 rye run python scripts/fetch_goodreads.py
