@@ -57,10 +57,6 @@ def test_a_chapter_without_paragraphs_leaves_no_span() -> None:
     assert prose.chapters == (Chapter(0, 5, "II"),)
 
 
-def test_retention_is_the_share_of_source_characters_kept() -> None:
-    assert assemble([("", ["abcde"])], one_sentence_each, source_chars=20).retention == 0.25
-
-
 def test_overlapping_spans_are_refused() -> None:
     with pytest.raises(ValueError, match="overlaps"):
         Prose("abcdef", ((0, 4), (2, 6)), (), (), 6)

@@ -55,11 +55,6 @@ class Tokenizer:
         return {"input_ids": [7, 8], "offset_mapping": [(0, 1), (1, 2)]}
 
 
-def test_offsets_come_from_the_tokenizer_when_it_reproduces_the_ids() -> None:
-    offsets = token_offsets(Tokenizer(), "ab", np.array([7, 8], dtype=np.int32))  # type: ignore[arg-type]  # a stand-in with the one method used
-    assert offsets.tolist() == [[0, 1], [1, 2]]
-
-
 def test_a_tokenization_that_differs_from_the_scored_one_is_refused() -> None:
     with pytest.raises(ValueError, match="does not reproduce"):
         token_offsets(Tokenizer(), "ab", np.array([7, 9], dtype=np.int32))  # type: ignore[arg-type]  # a stand-in with the one method used

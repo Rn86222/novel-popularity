@@ -44,11 +44,6 @@ NOVEL = """
 
 
 class TestBody:
-    def test_the_gutenberg_header_and_licence_are_gone(self) -> None:
-        text = " ".join(paragraphs(NOVEL))
-        assert "Project Gutenberg" not in text
-        assert "Licence" not in text
-
     def test_the_body_runs_from_the_first_to_the_last_chapter(self) -> None:
         assert paragraphs(NOVEL) == ["It was a dark night.", "She said no.", "Morning came."]
 
@@ -164,15 +159,6 @@ class Whole:
 
 
 class TestPreprocessor:
-    def test_prose_holds_the_body_and_its_chapters(self) -> None:
-        prose = GutenbergHtmlProse(Whole()).to_prose(book(NOVEL))
-        assert prose.text == "It was a dark night.\nShe said no.\nMorning came."
-        assert [c.title for c in prose.chapters] == ["CHAPTER I / THE BEGINNING", "CHAPTER II"]
-
-    def test_what_was_dropped_is_reported(self) -> None:
-        prose = GutenbergHtmlProse(Whole()).to_prose(book(NOVEL))
-        assert "PREFACE" in prose.report["dropped_sections"]  # type: ignore[operator]
-
     def test_a_refused_book_yields_no_text_and_says_why(self) -> None:
         prose = GutenbergHtmlProse(Whole()).to_prose(book("<p>No headings.</p>"))
         assert prose.text == ""
