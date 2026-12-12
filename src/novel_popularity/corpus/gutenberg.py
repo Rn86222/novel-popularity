@@ -122,13 +122,21 @@ _RSYNC_TIMEOUT_SECONDS: Final = 120
 """Per rsync I/O stall, not per transfer."""
 
 
+_FETCH_BATCH: Final = 500
+"""Books per rsync call: each batch is recorded before the next starts."""
+
+
 def fetch_html(text_ids: list[int]) -> list[int]:
     """Copy the HTML of books not yet on disk from the mirror. Returns the ids it lacks."""
+    _record_unlisted(text_ids)
     pending = [text_id for text_id in text_ids if not html_path(text_id).exists()]
     if pending:
         logger.info("fetching %d of %d books from %s", len(pending), len(text_ids), MIRROR)
-        _rsync([f"{t}/pg{t}-images.html" for t in pending], ensure_dir(html_dir()))
-        _record_fetched([t for t in pending if html_path(t).exists()])
+    for start in range(0, len(pending), _FETCH_BATCH):
+        batch = pending[start : start + _FETCH_BATCH]
+        _rsync([f"{t}/pg{t}-images.html" for t in batch], ensure_dir(html_dir()))
+        _record_unlisted(batch)
+        logger.info("fetched %d of %d pending books", start + len(batch), len(pending))
     missing = [text_id for text_id in text_ids if not html_path(text_id).exists()]
     if missing:
         logger.warning("%d books have no HTML on the mirror: %s", len(missing), missing[:10])
@@ -166,11 +174,24 @@ def _rsync(relative_paths: list[str], destination: Path) -> None:
             time.sleep(backoff)
 
 
-def _record_fetched(text_ids: list[int]) -> None:
-    """Note each file's digest and the mirror's timestamp: Gutenberg regenerates them monthly."""
-    manifest = html_dir() / "manifest.jsonl"
-    with manifest.open("a", encoding="utf-8") as out:
-        for text_id in text_ids:
+def manifest_path() -> Path:
+    return html_dir() / "manifest.jsonl"
+
+
+def _record_unlisted(text_ids: list[int]) -> None:
+    """Note the digest and mirror timestamp of each file on disk that the manifest lacks.
+
+    Gutenberg regenerates these files monthly, so the record is what pins the text.
+    """
+    listed: set[int] = set()
+    if manifest_path().exists():
+        with manifest_path().open(encoding="utf-8") as records:
+            listed = {int(json.loads(line)["text_id"]) for line in records if line.strip()}
+    unlisted = [t for t in text_ids if t not in listed and html_path(t).exists()]
+    if not unlisted:
+        return
+    with ensure_dir(html_dir()).joinpath(manifest_path().name).open("a", encoding="utf-8") as out:
+        for text_id in unlisted:
             path = html_path(text_id)
             record = {
                 "text_id": text_id,
