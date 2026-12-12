@@ -17,13 +17,13 @@ from lxml import etree
 from lxml import html as lxml_html
 from lxml.html import HtmlElement
 
-from .chapter_markers import chapter_number, has_description, is_chapter_marker
+from .chapter_markers import chapter_number, division, has_description, is_chapter_marker
 from .prose import Prose, Span, assemble
 from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v4"
+EXTRACTION_VERSION: Final = "html-body-v5"
 """Part of the preprocessing label: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -63,6 +63,8 @@ _NOISE_CLASS_PREFIXES: Final = {
 """Classes the Distributed Proofreaders and Gutenberg stylesheets give to non-narrative text."""
 
 _LINKS: Final = frozenset({"a", "span"})
+_TITLE_ID: Final = "pg-title-no-subtitle"
+"""The Gutenberg header's span holding the title without its subtitle."""
 
 _CONTENTS_LINK: Final = re.compile(
     r"^\W*(?:(?:back|return|go)\s+to\s+)?(?:the\s+)?(?:table\s+of\s+)?contents\W*$", re.IGNORECASE
@@ -81,8 +83,8 @@ _MATTER_HEADING: Final = re.compile(
 )
 """A heading of front or back matter."""
 
-_BYLINE: Final = re.compile(r"^by\s+\S", re.IGNORECASE)
-"""``By Jack London``: past the last chapter it opens another work, often an advertisement."""
+_BYLINE: Final = re.compile(r"^(?i:by)\s+(?!(?i:the|a|an)\b)[A-Z]")
+"""``By Jack London``, not the chapter title ``By a Ruse.``: another work begins."""
 
 
 _NOTE_OPENING: Final = re.compile(
@@ -124,6 +126,8 @@ class Section:
     paragraphs: list[str] = field(default_factory=list)
     is_chapter: bool = False
     """Set by :func:`_mark_chapters`, which checks numbering across sections."""
+    is_title: bool = False
+    """Opened by a heading that repeats the book's title, where the work itself begins."""
 
     @property
     def marker(self) -> str | None:
@@ -145,7 +149,28 @@ class Section:
     @property
     def is_matter(self) -> bool:
         """Front or back matter, unless a heading also names a chapter."""
-        return self.marker is None and any(_MATTER_HEADING.match(h.text) for h in self.headings)
+        return (
+            self.marker is None
+            and not self.is_title
+            and any(_MATTER_HEADING.match(h.text) for h in self.headings)
+        )
+
+
+@dataclass(frozen=True)
+class ChapterMarker:
+    text: str
+    number: int | None
+    division: str | None
+    """``chapter``, ``book``, ``story`` and so on; None for a bare number."""
+    titled: bool
+    """A heading that names no chapter (a work's title) came between the last text and it."""
+    within: str | None = None
+    """The kind of the marker just before it, if of another kind: ``CHAPTER I`` under ``BOOK II``
+    or under a part numbered ``II``."""
+
+    @property
+    def kind(self) -> str:
+        return self.division or "number"
 
 
 @dataclass(frozen=True)
@@ -158,23 +183,43 @@ class Extraction:
     removed_chars: dict[str, int]
     dropped_sections: tuple[str, ...]
     failure: str | None = None
-    markers: tuple[tuple[str, int | None, bool], ...] = ()
-    """Each kept chapter's marker: its text, number, and whether it names its division."""
+    markers: tuple[ChapterMarker, ...] = ()
+    """Each kept chapter's marker, in order."""
     bylines_in_body: int = 0
-    """Headings such as ``By Jack London`` between the first and last chapter."""
+    """Distinct authors named by headings such as ``By Jack London`` within the body."""
     chaptered: bool = True
     """False when no heading names a chapter: the body is then one undivided run of text."""
+
+    @property
+    def restarts_under_new_title(self) -> int:
+        """New works begun inside the body: ``STORY 2``, or numbering begun again at 1 under a
+        new title within one kind of marker.
+
+        A novel restarts its chapters under a division of another kind (``BOOK II``, a part
+        numbered ``II``); a volume of separate works restarts them under each work's title.
+        """
+        restarts = sum(
+            1
+            for marker in self.markers[1:]
+            if marker.number == 1 and marker.titled and marker.within is None
+        )
+        # A STORY heading with no text of its own shows as the chapter recorded within it;
+        # the first story may begin before the body does.
+        stories = sum(
+            1 for marker in self.markers[1:] if "story" in (marker.division, marker.within)
+        )
+        return restarts + stories
 
 
 def extract_body(document: str) -> Extraction:
     """Chapters of paragraphs from a Gutenberg ``pg<id>-images.html`` file."""
-    body = _body(document)
+    body, book_title = _parse(document)
     source_chars = len(_collapse(body.text_content()))
     removed = Counter[str]()
     _restore_drop_capitals(body)
     _drop_noise(body, removed)
 
-    sections = list(_sections(body))
+    sections = list(_sections(body, book_title))
     _mark_chapters(sections)
     first = _first_chapter(sections)
     chaptered = first is not None
@@ -211,12 +256,23 @@ def extract_body(document: str) -> Extraction:
             kept.append(section)
 
     chapters: list[tuple[str, list[str]]] = []
-    markers: list[tuple[str, int | None, bool]] = []
+    markers: list[ChapterMarker] = []
+    titled = False
     for section in kept:
         if (chaptered and section.is_chapter) or not chapters:
             chapters.append((section.title if chaptered else "", []))
             marker = section.marker or section.title
-            markers.append((marker, chapter_number(marker), has_description(marker)))
+            kind = division(marker) or "number"
+            previous = markers[-1].kind if markers else None
+            within = previous if previous is not None and previous != kind else None
+            markers.append(
+                ChapterMarker(marker, chapter_number(marker), division(marker), titled, within)
+            )
+            titled = False
+        elif section.headings and not section.paragraphs:
+            titled = True
+        if section.paragraphs:
+            titled = False
         chapters[-1][1].extend(_strip_notes(section.paragraphs, removed))
     if chapters:
         title, paragraphs = chapters[-1]
@@ -229,7 +285,9 @@ def extract_body(document: str) -> Extraction:
         removed_chars=dict(removed),
         dropped_sections=tuple(dropped),
         markers=tuple(markers[i] for i in nonempty) if chaptered else (),
-        bylines_in_body=sum(s.is_byline for s in kept),
+        bylines_in_body=len(
+            {_name_key(h.text) for s in kept for h in s.headings if _BYLINE.match(h.text)}
+        ),
         chaptered=chaptered,
     )
 
@@ -336,6 +394,11 @@ def _mark_chapters(sections: list[Section]) -> None:
             previous = number if number is not None else previous
 
 
+def _name_key(byline: str) -> str:
+    """``By JACK LONDON.`` and ``by Jack London`` name the same author."""
+    return re.sub(r"[^a-z]+", " ", byline.lower()).removeprefix("by ").strip()
+
+
 def _tidy_lines(text: str) -> str:
     return "\n".join(" ".join(line.split()) for line in text.split("\n") if line.strip())
 
@@ -393,17 +456,19 @@ def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[s
     return paragraphs[:end]
 
 
-def readable_chars(document: str) -> int:
-    """Characters of text between the Gutenberg header and footer, whitespace collapsed."""
-    return len(_collapse(_body(document).text_content()))
-
-
 def _body(document: str) -> HtmlElement:
-    """The ``<body>`` with Gutenberg's header, footer and licence removed."""
+    return _parse(document)[0]
+
+
+def _parse(document: str) -> tuple[HtmlElement, str]:
+    """The ``<body>`` without Gutenberg's header, footer and licence, and the book's title."""
     root = lxml_html.document_fromstring(document)
     if not isinstance(root, HtmlElement):
         raise TypeError(f"lxml parsed the document as {type(root).__name__}, not HTML")
     body = root.body
+    title = next(
+        (" ".join(e.text_content().split()) for e in body.iter() if e.get("id") == _TITLE_ID), ""
+    )
     boilerplate = [
         element
         for element in body.iter()
@@ -416,7 +481,7 @@ def _body(document: str) -> HtmlElement:
     for element in boilerplate:
         if element.getparent() is not None:
             element.drop_tree()
-    return body
+    return body, title
 
 
 def _restore_drop_capitals(body: HtmlElement) -> None:
@@ -482,9 +547,13 @@ _LIST_HEADING: Final = re.compile(
 """Matter that is a list of short lines, unlike a preface."""
 
 
-def _sections(body: HtmlElement) -> Iterator[Section]:
-    for section in _raw_sections(body):
+def _sections(body: HtmlElement, book_title: str = "") -> Iterator[Section]:
+    for section in _raw_sections(body, _title_key(book_title)):
         yield from _end_lists_at_prose(section)
+
+
+def _title_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
 def _end_lists_at_prose(section: Section) -> Iterator[Section]:
@@ -502,16 +571,18 @@ def _end_lists_at_prose(section: Section) -> Iterator[Section]:
     yield Section(headings=[], paragraphs=prose)
 
 
-def _raw_sections(body: HtmlElement) -> Iterator[Section]:
+def _raw_sections(body: HtmlElement, title_key: str = "") -> Iterator[Section]:
     current = Section(headings=[])
     for kind, level, text in _blocks(body):
         if kind == "heading":
-            # A chapter or matter heading opens its own section even with no text since the
-            # last heading: the contents list is often a table, which is dropped as noise.
-            opens = is_chapter_marker(text) or _MATTER_HEADING.match(text)
+            # A chapter, matter or title heading opens its own section even with no text since
+            # the last heading: the contents list is often a table, which is dropped as noise,
+            # and a dedication can sit right above the work's repeated title.
+            is_title = bool(title_key) and _title_key(text) == title_key
+            opens = is_chapter_marker(text) or _MATTER_HEADING.match(text) or is_title
             if current.paragraphs or (opens and current.headings):
                 yield current
-                current = Section(headings=[])
+                current = Section(headings=[], is_title=is_title)
             current.headings.append(Heading(level, text))
         else:
             current.paragraphs.append(text)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 
@@ -44,15 +45,19 @@ def test_a_file_is_recorded_once() -> None:
     assert listed() == [1]
 
 
-def test_a_book_is_measured_again_when_its_html_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_book_is_profiled_again_when_its_html_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gutenberg, "Pool", SerialPool)
-    put(1, "<html><body><p>one two</p></body></html>")
+    story = "word " * 40
+    put(1, f"<html><body><p>{story}</p></body></html>")
     gutenberg._record_unlisted([1])
-    assert gutenberg.body_lengths([1]) == {1: 7}
-    put(1, "<html><body><p>one two three</p></body></html>")
+    assert gutenberg.body_profiles([1])[1].n_chars == len(story.strip())
+    put(1, f"<html><body><p>{story}</p><p>{story}</p></body></html>")
     gutenberg.manifest_path().unlink()
     gutenberg._record_unlisted([1])
-    assert gutenberg.body_lengths([1]) == {1: 13}
+    assert gutenberg.body_profiles([1])[1].n_chars == 2 * len(story.strip())
+
+
+T = TypeVar("T")
 
 
 class SerialPool:
@@ -67,6 +72,6 @@ class SerialPool:
     def __exit__(self, *_: object) -> None:
         return None
 
-    def map(self, function: Callable[[int], int], items: list[int], chunksize: int) -> list[int]:
+    def map(self, function: Callable[[int], T], items: list[int], chunksize: int) -> list[T]:
         del chunksize
         return [function(item) for item in items]

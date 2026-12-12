@@ -11,7 +11,7 @@ import logging
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from multiprocessing import Pool
 from pathlib import Path
 from typing import Any, Final
@@ -21,8 +21,15 @@ from datasets import load_dataset
 
 from novel_popularity.config import data_dir, ensure_dir, today
 
-from .gutenberg_html import readable_chars
-from .novels import SELECTION_VERSION, catalogue_exclusions
+from .gutenberg_html import EXTRACTION_VERSION, extract_body
+from .novels import (
+    DUPLICATE,
+    SELECTION_VERSION,
+    BodyProfile,
+    body_exclusions,
+    catalogue_exclusions,
+    drop_duplicates,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +44,6 @@ MIN_CHARS: Final = 50_000
 """Default floor on body length. Not yet justified; see docs/PIPELINE.md."""
 
 NO_HTML: Final = "no HTML on disk"
-TOO_SHORT: Final = "shorter than the minimum"
 
 
 @dataclass(frozen=True)
@@ -79,19 +85,40 @@ def candidate_novels() -> pd.DataFrame:
     return catalogue[reasons == ""].reset_index(drop=True)
 
 
+def selection(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
+    """Every catalogue book with each reason it is left out; ``exclusion`` is empty for a novel."""
+    books = load_catalogue()
+    ids = [int(t) for t in books["text_id"]]
+    reasons = list(catalogue_exclusions(books))
+    profiles = body_profiles([t for t, r in zip(ids, reasons, strict=True) if not r])
+    n_chars: list[int | None] = []
+    for index, text_id in enumerate(ids):
+        profile = profiles.get(text_id)
+        if reasons[index] or profile is None:
+            reasons[index] = reasons[index] or NO_HTML
+            n_chars.append(None)
+            continue
+        n_chars.append(profile.n_chars)
+        reasons[index] = "; ".join(body_exclusions(profile, min_chars=min_chars))
+    books["exclusion"] = reasons
+    books["n_chars"] = pd.array(n_chars, dtype="Int64")
+    passing = books[books["exclusion"] == ""]
+    superseded = drop_duplicates(passing)
+    books.loc[superseded.index[superseded], "exclusion"] = DUPLICATE
+    logger.info(
+        "%d novels of at least %d characters among %d books",
+        int((books["exclusion"] == "").sum()),
+        min_chars,
+        len(books),
+    )
+    return books
+
+
 def novel_catalogue(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
     """Whole, single prose novels whose body is at least ``min_chars`` long."""
-    candidates = candidate_novels()
-    lengths = body_lengths([int(t) for t in candidates["text_id"]])
-    candidates["n_chars"] = candidates["text_id"].map(lengths)
-    missing = int(candidates["n_chars"].isna().sum())
-    if missing:
-        logger.warning(
-            "%d candidates have %s; run scripts/fetch_gutenberg_html.py", missing, NO_HTML
-        )
-    novels = candidates[candidates["n_chars"] >= min_chars].copy()
+    books = selection(min_chars=min_chars)
+    novels = books[books["exclusion"] == ""].drop(columns="exclusion").copy()
     novels["n_chars"] = novels["n_chars"].astype(int)
-    logger.info("%d novels are at least %d characters long", len(novels), min_chars)
     return novels.reset_index(drop=True)
 
 
@@ -104,32 +131,50 @@ def sample_novels(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataFr
     return catalogue.sample(n=n, random_state=seed).reset_index(drop=True)
 
 
-_LENGTH_PROCESSES: Final = 16
+_PROFILE_PROCESSES: Final = 16
 
 
-def body_lengths(text_ids: list[int]) -> dict[int, int]:
-    """Readable characters between each book's Gutenberg header and footer, cached by digest."""
+def body_profiles(text_ids: list[int]) -> dict[int, BodyProfile]:
+    """The extracted body's profile for each fetched book, cached by digest and rules."""
     digests = _manifest_digests()
-    cache_path = html_dir() / "lengths.parquet"
-    cached: dict[tuple[int, str], int] = {}
+    cache_path = html_dir() / "profiles.parquet"
+    cached: dict[tuple[int, str], BodyProfile] = {}
     if cache_path.exists():
         frame = pd.read_parquet(cache_path)
-        cached = {(int(t), str(d)): int(n) for t, d, n in frame.itertuples(index=False)}
+        records = frame[frame["extraction"] == EXTRACTION_VERSION].to_dict("records")
+        cached = {
+            (int(r["text_id"]), str(r["sha256"])): BodyProfile(
+                n_chars=int(r["n_chars"]),
+                failure=None if pd.isna(r["failure"]) else str(r["failure"]),
+                restarts_under_new_title=int(r["restarts_under_new_title"]),
+                bylines_in_body=int(r["bylines_in_body"]),
+            )
+            for r in records
+        }
     wanted = [(t, digests[t]) for t in text_ids if t in digests and html_path(t).exists()]
     pending = [key for key in wanted if key not in cached]
     if pending:
-        logger.info("measuring the body of %d books", len(pending))
-        with Pool(_LENGTH_PROCESSES) as pool:
-            measured = pool.map(_measure, [t for t, _ in pending], chunksize=20)
+        logger.info("extracting the body of %d books", len(pending))
+        with Pool(_PROFILE_PROCESSES) as pool:
+            measured = pool.map(_profile, [t for t, _ in pending], chunksize=20)
         cached.update(dict(zip(pending, measured, strict=True)))
         pd.DataFrame(
-            [(t, d, n) for (t, d), n in cached.items()], columns=["text_id", "sha256", "n_chars"]
+            [
+                {"text_id": t, "sha256": d, "extraction": EXTRACTION_VERSION, **asdict(p)}
+                for (t, d), p in cached.items()
+            ]
         ).to_parquet(cache_path, index=False)
     return {t: cached[(t, d)] for t, d in wanted}
 
 
-def _measure(text_id: int) -> int:
-    return readable_chars(html_path(text_id).read_text(encoding="utf-8"))
+def _profile(text_id: int) -> BodyProfile:
+    extraction = extract_body(html_path(text_id).read_text(encoding="utf-8"))
+    return BodyProfile(
+        n_chars=sum(len(p) for _, paragraphs in extraction.chapters for p in paragraphs),
+        failure=extraction.failure,
+        restarts_under_new_title=extraction.restarts_under_new_title,
+        bylines_in_body=extraction.bylines_in_body,
+    )
 
 
 def _manifest_digests() -> dict[int, str]:

@@ -7,10 +7,16 @@ import pytest
 
 from novel_popularity.corpus.novels import (
     COLLECTION,
+    NO_BODY,
     NOT_FICTION,
     PART,
+    SEPARATE_WORKS,
+    TOO_SHORT,
     VERSE_OR_DRAMA,
+    BodyProfile,
+    body_exclusions,
     catalogue_exclusions,
+    drop_duplicates,
 )
 
 
@@ -37,7 +43,7 @@ def test_a_book_about_fiction_is_not_fiction() -> None:
     [
         ("Elder Conklin and Other Stories", "Fiction", "Harris, Frank"),
         ("Tiverton Tales", "New England -- Fiction", "Brown, Alice"),
-        ("Strive and Thrive", "Short stories; Conduct of life -- Fiction", "Anonymous"),
+        ("Snowdrop & Other Tales", "Fairy tales -- Germany", "Grimm, Jacob"),
         ("St. Nicholas, Vol. 13, No. 9", "Children's periodicals -- Fiction", "Various"),
     ],
 )
@@ -47,6 +53,31 @@ def test_collections_are_left_out(title: str, subjects: str, author: str) -> Non
 
 def test_verse_is_left_out() -> None:
     assert VERSE_OR_DRAMA in reasons("Down-Adown-Derry", "Children's poetry; Fairies -- Fiction")
+
+
+def test_a_novel_in_verse_is_left_out() -> None:
+    assert VERSE_OR_DRAMA in reasons("Aurora Leigh", "English poetry; Novels in verse")
+
+
+@pytest.mark.parametrize(
+    ("title", "subjects"),
+    [
+        ("Janet Hardy in Radio City", "Radio plays -- Juvenile fiction"),
+        ("The Hand of Ethelberta: A Comedy in Chapters", "Courtship -- Fiction"),
+    ],
+)
+def test_a_novel_about_plays_or_called_a_comedy_is_kept(title: str, subjects: str) -> None:
+    assert reasons(title, subjects) == ""
+
+
+def test_a_short_stories_subject_marks_a_collection() -> None:
+    subjects = "Short stories; Burglars -- Fiction"
+    assert COLLECTION in reasons("The Extraordinary Adventures of Arsene Lupin", subjects)
+
+
+def test_a_fairy_tale_subject_does_not() -> None:
+    subjects = "Chimney sweeps -- Juvenile fiction; Fairy tales -- England"
+    assert reasons("The Water-Babies", subjects) == ""
 
 
 @pytest.mark.parametrize(
@@ -61,9 +92,61 @@ def test_a_part_of_a_novel_is_left_out(title: str) -> None:
     assert reasons(title, "Fiction") == PART
 
 
-def test_a_complete_edition_is_whole() -> None:
-    assert reasons("Lucretia — Complete", "Fiction") == ""
+@pytest.mark.parametrize(
+    "title", ["Lucretia — Complete", "Griffith Gaunt; or, Jealousy Volumes 1 to 3 (of 3)"]
+)
+def test_a_complete_edition_is_whole(title: str) -> None:
+    assert reasons(title, "Fiction") == ""
 
 
 def test_a_missing_author_is_not_an_error() -> None:
     assert reasons("Sara Crewe", "Orphans -- Juvenile fiction", None) == ""
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Oliver Twist; or, The Parish Boy's Progress",
+        "Through Space to Mars; Or, the Longest Journey on Record",
+        "Philip Winwood; Embracing an Account of His Adventures",
+    ],
+)
+def test_a_subtitle_after_a_semicolon_is_not_a_second_work(title: str) -> None:
+    assert reasons(title, "Fiction") == ""
+
+
+def profile(**overrides: object) -> BodyProfile:
+    values: dict[str, object] = {
+        "n_chars": 100_000,
+        "failure": None,
+        "restarts_under_new_title": 0,
+        "bylines_in_body": 0,
+    }
+    values.update(overrides)
+    return BodyProfile(**values)  # type: ignore[arg-type]  # the test fills every field
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, []),
+        ({"restarts_under_new_title": 1}, [SEPARATE_WORKS]),
+        ({"bylines_in_body": 2}, [SEPARATE_WORKS]),
+        ({"bylines_in_body": 1}, []),
+        ({"n_chars": 10}, [TOO_SHORT]),
+        ({"failure": "no prose"}, [NO_BODY]),
+    ],
+)
+def test_the_body_rules(overrides: dict[str, object], expected: list[str]) -> None:
+    assert body_exclusions(profile(**overrides), min_chars=50_000) == expected
+
+
+def test_only_the_longest_edition_of_a_work_is_kept() -> None:
+    novels = pd.DataFrame(
+        {
+            "title": ["Oliver Twist", "Oliver Twist; or, The Parish Boy's Progress. Illustrated"],
+            "author": ["Dickens, Charles", "Dickens, Charles"],
+            "n_chars": [800_000, 900_000],
+        }
+    )
+    assert drop_duplicates(novels).tolist() == [True, False]

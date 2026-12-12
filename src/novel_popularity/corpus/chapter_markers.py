@@ -91,8 +91,10 @@ _NUMBER_ALONE: Final = re.compile(
     rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*{_NUMBER}\s*{_PUNCTUATION}\s*$"
 )
 _NUMBER_THEN_TITLE: Final = re.compile(
-    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*{_NUMBER}(?:\s*[.:\u2014\u2013-]+\s*|\s+)[\"'\u201c\u2018(\[A-Z]"
+    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*(?:{_ROMAN_UPPER}|{_ROMAN_LOWER}|{_DIGITS})(?![A-Za-z0-9'\"])"
+    rf"(?:\s*[.:\u2014\u2013-]+\s*|\s+)[\"'\u201c\u2018(\[A-Z]"
 )
+"""``IV. The Spy``. Not a number word: ``Second Edition`` and ``Seventh Thousand`` are imprints."""
 _FIGURE_ALONE: Final = re.compile(
     rf"^{_PAGE_ANCHOR}(?:{_ROMAN_UPPER}|{_DIGITS})(?![A-Za-z0-9])\s*[.:\u2014\u2013-]?\s*$"
 )
@@ -120,6 +122,21 @@ def is_chapter_marker(text: str, *, in_paragraph: bool = False) -> bool:
         or _NUMBER_ALONE.match(stripped)
         or _NUMBER_THEN_TITLE.match(stripped)
     )
+
+
+_DIVISION_WORD: Final = re.compile(
+    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*(?i:(chapter|chap|part|book|story|letter|volume|vol|case|"
+    r"prologue|epilogue|proem))\b"
+)
+
+
+def division(text: str) -> str | None:
+    """The word naming the division (``chapter``, ``book``, ``story``); None for a bare number."""
+    match = _DIVISION_WORD.match(" ".join(text.split()))
+    if match is None:
+        return None
+    word = match.group(1).lower()
+    return {"chap": "chapter", "vol": "volume"}.get(word, word)
 
 
 def has_description(text: str) -> bool:

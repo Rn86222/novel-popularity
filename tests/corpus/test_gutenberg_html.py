@@ -8,7 +8,8 @@ from novel_popularity.corpus.gutenberg_html import GutenbergHtmlProse, extract_b
 from novel_popularity.corpus.prose import Span
 
 HEADER = (
-    '<header class="pg-boilerplate pgheader" id="pg-header"><p>The Project Gutenberg eBook</p>'
+    '<header class="pg-boilerplate pgheader" id="pg-header"><h2>The Project Gutenberg eBook of '
+    '<span id="pg-title-no-subtitle">The Novel</span></h2>'
     '<div id="pg-start-separator"><span>*** START OF THE PROJECT GUTENBERG EBOOK ***</span>'
     "</div></header>"
 )
@@ -238,3 +239,49 @@ def test_prose_under_a_contents_heading_whose_list_was_a_table_is_kept() -> None
     story = "Doctor Rabbit went out one morning. " * 12
     body = f"<h2>Illustrations</h2><table><tr><td>A</td></tr></table><p>Hi there.</p><p>{story}</p>"
     assert paragraphs(body) == ["Hi there.", story.strip()]
+
+
+def test_a_dedication_above_the_repeated_title_does_not_take_the_work_with_it() -> None:
+    # Balzac's Study of a Woman (1373): the dedication heading sits right above the title.
+    story = "The Marquise was a woman of the world. " * 12
+    body = f"<h3>DEDICATION To the Marquis di Negro.</h3><h3>THE NOVEL</h3><p>{story}</p>"
+    assert paragraphs(body) == [story.strip()]
+
+
+def test_a_chapter_title_starting_with_by_is_not_a_byline() -> None:
+    body = "<h2>CHAPTER I</h2><p>One.</p><h2>CHAPTER II</h2><h3>By a Ruse.</h3><p>Two.</p>"
+    assert extract_body(book(body)).bylines_in_body == 0
+
+
+def test_a_numbering_restarted_under_a_new_title_is_recorded() -> None:
+    # Questionable Shapes (9458): three novelettes, each numbered from I.
+    body = (
+        "<h2>I.</h2><p>One.</p><h2>II.</h2><p>Two.</p>"
+        "<h2>THE TIME-TOWER</h2><h2>I.</h2><p>Three.</p>"
+    )
+    markers = extract_body(book(body)).markers
+    assert [(m.number, m.titled) for m in markers] == [(1, False), (2, False), (1, True)]
+
+
+def test_a_book_division_restarting_chapters_is_recorded_as_such() -> None:
+    body = (
+        "<h2>BOOK I</h2><h3>CHAPTER I</h3><p>One.</p><h2>BOOK II</h2><h3>CHAPTER I</h3><p>Two.</p>"
+    )
+    markers = extract_body(book(body)).markers
+    assert [(m.number, m.within) for m in markers] == [(1, None), (1, "book")]
+    assert extract_body(book(body)).restarts_under_new_title == 0
+
+
+def test_chapters_restarted_under_a_numbered_part_stay_one_work() -> None:
+    # Adrian Savage (56577): parts are numbered "II THE DRAWINGS", chapters "CHAPTER I".
+    body = "<h2>CHAPTER I</h2><p>One.</p><h2>II THE DRAWINGS</h2><h2>CHAPTER I</h2><p>Two.</p>"
+    assert extract_body(book(body)).restarts_under_new_title == 0
+
+
+def test_story_divisions_are_separate_works() -> None:
+    # Luck at the Diamond Fields (37619): "Story 2.", "Story 3.", each with chapters.
+    body = (
+        "<h2>Story 1.</h2><h3>Chapter One.</h3><p>A.</p>"
+        "<h2>Story 2.</h2><h3>Chapter One.</h3><p>B.</p>"
+    )
+    assert extract_body(book(body)).restarts_under_new_title == 1
