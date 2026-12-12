@@ -7,17 +7,17 @@ from novel_popularity.surprisal import HFSurprisalScorer
 
 pytestmark = pytest.mark.gpu
 
-MODEL = "Qwen/Qwen3-1.7B-Base"
+MODELS = ["Qwen/Qwen3-1.7B-Base", "ai-forever/mGPT", "llm-jp/llm-jp-3-1.8b"]
 WINDOW_SIZE = 512
 CONTEXT_PREFIX = 128
 
 SENTENCE = "The lighthouse keeper counted the ships that passed the harbour each morning."
 
 
-@pytest.fixture(scope="module")
-def scorer() -> HFSurprisalScorer:
+@pytest.fixture(scope="module", params=MODELS)
+def scorer(request: pytest.FixtureRequest) -> HFSurprisalScorer:
     return HFSurprisalScorer(
-        MODEL, window_size=WINDOW_SIZE, context_prefix=CONTEXT_PREFIX, preprocessing="test"
+        request.param, window_size=WINDOW_SIZE, context_prefix=CONTEXT_PREFIX, preprocessing="test"
     )
 
 
