@@ -15,12 +15,13 @@ from typing import Final, Protocol
 from lxml import html as lxml_html
 from lxml.html import HtmlElement
 
+from .chapter_markers import is_chapter_marker
 from .prose import Prose, Span, assemble
 from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v1"
+EXTRACTION_VERSION: Final = "html-body-v2"
 """Part of the preprocessing label: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -60,19 +61,6 @@ _NOISE_CLASS_PREFIXES: Final = {
 """Classes the Distributed Proofreaders and Gutenberg stylesheets give to non-narrative text."""
 
 _FOOTNOTE_MARKER: Final = re.compile(r"^\s*\[?\s*(\d{1,3}|[A-Za-z*†‡§])\s*\]?\s*$")
-
-_NUMERAL: Final = (
-    r"(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)"
-)
-_CHAPTER_HEADING: Final = re.compile(
-    rf"^(?:(?:chapter|chap\.?|book|part|volume|vol\.?|canto|story|letter|section|episode)"
-    rf"\s*[.:\-\u2014\u2013]?\s*{_NUMERAL}\b"
-    rf"|{_NUMERAL}\s*(?:[.:]|$)"
-    r"|prologue\b|epilogue\b|proem\b)",
-    re.IGNORECASE,
-)
-"""A heading that opens a division of the narrative: ``CHAPTER IV``, ``XII.``, ``Prologue``."""
 
 _MATTER_HEADING: Final = re.compile(
     r"^(?:(?:table of )?contents|list of|illustrations|preface|foreword|introduction|"
@@ -133,7 +121,7 @@ class Section:
 
     @property
     def is_chapter(self) -> bool:
-        return any(_CHAPTER_HEADING.match(h.text) for h in self.headings)
+        return any(is_chapter_marker(h.text) for h in self.headings)
 
     @property
     def is_matter(self) -> bool:
@@ -315,7 +303,7 @@ def _sections(body: HtmlElement) -> Iterator[Section]:
         if kind == "heading":
             # A chapter or matter heading opens its own section even with no text since the
             # last heading: the contents list is often a table, which is dropped as noise.
-            opens = _CHAPTER_HEADING.match(text) or _MATTER_HEADING.match(text)
+            opens = is_chapter_marker(text) or _MATTER_HEADING.match(text)
             if current.paragraphs or (opens and current.headings):
                 yield current
                 current = Section(headings=[])
@@ -347,7 +335,11 @@ def _blocks(element: HtmlElement) -> Iterator[tuple[str, int, str]]:
                 yield ("heading", int(child.tag[1]), text)
         elif child.tag in _BLOCKS:
             yield from flush()
-            if "stanza" in (child.get("class") or "").lower():
+            classes = (child.get("class") or "").lower()
+            text = " ".join(_normalise(_inline_text(child)).split())
+            if _is_paragraph_heading(text, classes):
+                yield ("heading", _PARAGRAPH_HEADING_LEVEL, text)
+            elif "stanza" in classes:
                 yield from _stanza(child)
             else:
                 yield from _blocks(child)
@@ -355,6 +347,22 @@ def _blocks(element: HtmlElement) -> Iterator[tuple[str, int, str]]:
             buffer.append(_LINE_BREAK if child.tag == "br" else _inline_text(child))
         buffer.append(child.tail or "")
     yield from flush()
+
+
+_PARAGRAPH_HEADING_LEVEL: Final = 7
+"""Below every ``<h1>`` to ``<h6>``: a heading written as a paragraph."""
+_MAX_HEADING_WORDS: Final = 15
+_HEADING_CLASS: Final = re.compile(r"\bchap|\bhead")
+"""Classes such as ``chapter``, ``chapterhead``, ``head``: the HTML's own word for a heading."""
+
+
+def _is_paragraph_heading(text: str, classes: str) -> bool:
+    """A short block that the markup calls a heading, or that names a chapter on its own."""
+    if not text or len(text.split()) > _MAX_HEADING_WORDS:
+        return False
+    if _HEADING_CLASS.search(classes):
+        return True
+    return is_chapter_marker(text, in_paragraph=True)
 
 
 def _stanza(element: HtmlElement) -> Iterator[tuple[str, int, str]]:

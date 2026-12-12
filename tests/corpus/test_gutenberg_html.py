@@ -65,7 +65,8 @@ class TestBody:
 
     def test_a_subheading_inside_a_chapter_does_not_split_it(self) -> None:
         body = (
-            "<h2>CHAPTER I</h2><p>One.</p><h4>A Letter</h4><p>Two.</p><h2>CHAPTER II</h2><p>3.</p>"
+            "<h2>CHAPTER I</h2><p>One.</p><h4>A Letter</h4><p>Two.</p>"
+            "<h2>CHAPTER II</h2><p>Three.</p>"
         )
         assert extract_body(book(body)).chapters[0] == ("CHAPTER I", ("One.", "Two."))
 
@@ -163,3 +164,8 @@ class TestPreprocessor:
         prose = GutenbergHtmlProse(Whole()).to_prose(book("<p>No headings.</p>"))
         assert prose.text == ""
         assert prose.report["failure"] == "no chapter headings"
+
+
+def test_chapters_written_as_paragraphs_are_found() -> None:
+    body = '<p class="chapter">CHAPTER I.</p><p>One.</p><p>CHAPTER II.</p><p>Two.</p>'
+    assert titles(body) == ["CHAPTER I.", "CHAPTER II."]
