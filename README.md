@@ -25,9 +25,9 @@ rye sync
 
 | 変数 | 何が入るか |
 |---|---|
-| `NOVEL_POPULARITY_DATA_DIR` | 入力データ（青空文庫の配布ファイル、Goodreads のダンプ） |
+| `NOVEL_POPULARITY_DATA_DIR` | 入力データ（Gutenberg の HTML、青空文庫の配布ファイル、Goodreads のダンプ） |
 | `NOVEL_POPULARITY_OUTPUT_DIR` | 抽出した本の一覧・前処理済み本文・surprisal 系列 |
-| `HF_HOME` | モデルの重みと Gutenberg のスナップショット |
+| `HF_HOME` | モデルの重みと Gutenberg の目録（`sedthh/gutenberg_english`） |
 
 export していないシェルでは、上の2つはリポジトリ直下の `data/` と `outputs/` を指す。`HF_HOME` は Hugging Face 側の既定に従う。
 
@@ -42,6 +42,7 @@ rye run check       # lint + typecheck + test
 rye run test -m gpu # 実モデルを使う統合テスト
 
 # surprisal の系列を作る（詳細は docs/PIPELINE.md）
+rye run python scripts/fetch_gutenberg_html.py --n-books 200   # Gutenberg の HTML を rsync ミラーから取得
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200
 

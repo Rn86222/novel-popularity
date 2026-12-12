@@ -1,21 +1,34 @@
-"""Project Gutenberg texts, from a Hugging Face snapshot pinned to a commit."""
+"""Project Gutenberg novels: drawn from a pinned catalogue, read from the books' HTML.
+
+The HTML comes from Gutenberg's rsync mirror, the bulk route its robot policy allows.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
+import subprocess
+import tempfile
+import time
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 
 import pandas as pd
 from datasets import load_dataset
 
+from novel_popularity.config import data_dir, ensure_dir, today
+
 logger = logging.getLogger(__name__)
+
+MIRROR: Final = "rsync.ibiblio.org::gutenberg-epub"
+"""Gutenberg's generated files, ``<id>/pg<id>-images.html`` among them."""
 
 DATASET_ID = "sedthh/gutenberg_english"
 REVISION = "28973b04f28fd7be4a6186a042bc26159d4366ca"
-"""48,284 English books, Project Gutenberg header and licence already removed."""
+"""The catalogue the novels are drawn from: 48,284 English books and their LoC metadata."""
 
 FICTION_LOCC = frozenset({"PZ"})
 """LoC class for fiction. PR and PS are left out: they also cover poetry, drama and essays."""
@@ -96,39 +109,109 @@ def sample_fiction(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataF
     return catalogue.sample(n=n, random_state=seed).reset_index(drop=True)
 
 
-def load_texts(text_ids: list[int], *, batch_size: int = 256) -> dict[int, str]:
-    """Full text for the requested ids, streamed so the whole 17 GB is never in memory."""
-    wanted = set(text_ids)
-    dataset = load_dataset(DATASET_ID, revision=REVISION, split="train")
+def html_dir() -> Path:
+    return data_dir() / "gutenberg" / "html"
+
+
+def html_path(text_id: int) -> Path:
+    return html_dir() / str(text_id) / f"pg{text_id}-images.html"
+
+
+_RSYNC_ATTEMPTS: Final = 5
+_RSYNC_TIMEOUT_SECONDS: Final = 120
+"""Per rsync I/O stall, not per transfer."""
+
+
+def fetch_html(text_ids: list[int]) -> list[int]:
+    """Copy the HTML of books not yet on disk from the mirror. Returns the ids it lacks."""
+    pending = [text_id for text_id in text_ids if not html_path(text_id).exists()]
+    if pending:
+        logger.info("fetching %d of %d books from %s", len(pending), len(text_ids), MIRROR)
+        _rsync([f"{t}/pg{t}-images.html" for t in pending], ensure_dir(html_dir()))
+        _record_fetched([t for t in pending if html_path(t).exists()])
+    missing = [text_id for text_id in text_ids if not html_path(text_id).exists()]
+    if missing:
+        logger.warning("%d books have no HTML on the mirror: %s", len(missing), missing[:10])
+    return missing
+
+
+def _rsync(relative_paths: list[str], destination: Path) -> None:
+    with tempfile.NamedTemporaryFile("w", suffix=".txt") as listing:
+        listing.write("\n".join(relative_paths) + "\n")
+        listing.flush()
+        command = [
+            "rsync",
+            "--times",
+            "--partial",
+            f"--timeout={_RSYNC_TIMEOUT_SECONDS}",
+            f"--files-from={listing.name}",
+            f"{MIRROR}/",
+            str(destination),
+        ]
+        for attempt in range(1, _RSYNC_ATTEMPTS + 1):
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            # 23: some files were missing on the mirror, which the caller reports.
+            if result.returncode in (0, 23):
+                return
+            if attempt == _RSYNC_ATTEMPTS:
+                raise RuntimeError(f"rsync failed after {attempt} attempts: {result.stderr}")
+            backoff = 2.0**attempt
+            logger.warning(
+                "rsync exited %d (attempt %d, retrying in %.0fs): %s",
+                result.returncode,
+                attempt,
+                backoff,
+                result.stderr.strip(),
+            )
+            time.sleep(backoff)
+
+
+def _record_fetched(text_ids: list[int]) -> None:
+    """Note each file's digest and the mirror's timestamp: Gutenberg regenerates them monthly."""
+    manifest = html_dir() / "manifest.jsonl"
+    with manifest.open("a", encoding="utf-8") as out:
+        for text_id in text_ids:
+            path = html_path(text_id)
+            record = {
+                "text_id": text_id,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "mirror_mtime": int(path.stat().st_mtime),
+                "fetched": today(),
+            }
+            out.write(json.dumps(record) + "\n")
+
+
+def load_html(text_ids: list[int]) -> dict[int, str]:
+    """The HTML of each requested book that has been fetched."""
     texts: dict[int, str] = {}
-    for batch in dataset.iter(batch_size=batch_size):
-        for metadata_json, text in zip(batch["METADATA"], batch["TEXT"], strict=True):
-            text_id = int(json.loads(metadata_json)["text_id"])
-            if text_id in wanted:
-                texts[text_id] = text
-        if len(texts) == len(wanted):
-            break
-    missing = wanted - set(texts)
+    for text_id in text_ids:
+        path = html_path(text_id)
+        if path.exists():
+            texts[text_id] = path.read_text(encoding="utf-8")
+    missing = len(text_ids) - len(texts)
     if missing:
         logger.warning(
-            "%d requested ids are not in the snapshot: %s", len(missing), sorted(missing)[:5]
+            "%d of %d books have no HTML under %s; run scripts/fetch_gutenberg_html.py",
+            missing,
+            len(text_ids),
+            html_dir(),
         )
     return texts
 
 
 @dataclass(frozen=True)
 class GutenbergCorpus:
-    """The pinned Gutenberg snapshot, as a :class:`~.base.Corpus`."""
+    """Novels drawn from the pinned catalogue, read as HTML; a :class:`~.base.Corpus`."""
 
     revision: str = REVISION
     min_chars: int = MIN_CHARS
 
     @property
     def label(self) -> str:
-        return f"{DATASET_ID}@{self.revision}"
+        return f"gutenberg-html-from-{DATASET_ID}@{self.revision}"
 
     def sample(self, n: int, *, seed: int) -> pd.DataFrame:
         return sample_fiction(n, seed=seed, min_chars=self.min_chars)
 
     def texts(self, text_ids: list[int]) -> dict[int, str]:
-        return load_texts(text_ids)
+        return load_html(text_ids)

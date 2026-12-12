@@ -1,0 +1,179 @@
+"""The narrative body of a Gutenberg HTML book, on small synthetic books."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from novel_popularity.corpus.gutenberg_html import GutenbergHtmlProse, extract_body
+from novel_popularity.corpus.prose import Span
+
+HEADER = (
+    '<header class="pg-boilerplate pgheader" id="pg-header"><p>The Project Gutenberg eBook</p>'
+    '<div id="pg-start-separator"><span>*** START OF THE PROJECT GUTENBERG EBOOK ***</span>'
+    "</div></header>"
+)
+FOOTER = (
+    '<footer class="pg-boilerplate pgheader" id="pg-footer"><div id="pg-end-separator">'
+    "<span>*** END OF THE PROJECT GUTENBERG EBOOK ***</span></div><p>Licence text.</p></footer>"
+)
+
+
+def book(body: str) -> str:
+    return f"<html><head><title>t</title></head><body>{HEADER}{body}{FOOTER}</body></html>"
+
+
+def paragraphs(body: str) -> list[str]:
+    return [p for _, ps in extract_body(book(body)).chapters for p in ps]
+
+
+def titles(body: str) -> list[str]:
+    return [title for title, _ in extract_body(book(body)).chapters]
+
+
+NOVEL = """
+<h1>THE TITLE</h1><h2>By An Author</h2>
+<h2>CONTENTS</h2><table><tr><td>CHAPTER I</td><td>1</td></tr></table>
+<h2>PREFACE</h2><p>The editor explains the text at some length here.</p>
+<h2>CHAPTER I</h2><h3>THE BEGINNING</h3>
+<p><span class="pagenum">[Pg 1]</span>It was a dark night.</p>
+<p>She said no.</p>
+<h2>CHAPTER II</h2>
+<p>Morning came.</p>
+<h2>NOTES</h2><p>Note on chapter one, which is not narrative.</p>
+"""
+
+
+class TestBody:
+    def test_the_gutenberg_header_and_licence_are_gone(self) -> None:
+        text = " ".join(paragraphs(NOVEL))
+        assert "Project Gutenberg" not in text
+        assert "Licence" not in text
+
+    def test_the_body_runs_from_the_first_to_the_last_chapter(self) -> None:
+        assert paragraphs(NOVEL) == ["It was a dark night.", "She said no.", "Morning came."]
+
+    def test_each_chapter_heading_opens_a_chapter(self) -> None:
+        assert titles(NOVEL) == ["CHAPTER I / THE BEGINNING", "CHAPTER II"]
+
+    def test_a_contents_table_does_not_swallow_the_first_chapter(self) -> None:
+        # With the table dropped, CONTENTS and CHAPTER I are adjacent headings.
+        body = "<h2>CONTENTS</h2><table><tr><td>x</td></tr></table><h2>CHAPTER I</h2><p>Text.</p>"
+        assert paragraphs(body) == ["Text."]
+
+    def test_a_bare_numeral_heading_is_a_chapter(self) -> None:
+        assert titles("<h2>I.</h2><p>One.</p><h2>II.</h2><p>Two.</p>") == ["I.", "II."]
+
+    def test_a_book_without_chapter_headings_is_refused(self) -> None:
+        extraction = extract_body(book("<h2>The Snow Witch.</h2><p>Once upon a time.</p>"))
+        assert extraction.failure == "no chapter headings"
+        assert extraction.chapters == ()
+
+    def test_a_subheading_inside_a_chapter_does_not_split_it(self) -> None:
+        body = (
+            "<h2>CHAPTER I</h2><p>One.</p><h4>A Letter</h4><p>Two.</p><h2>CHAPTER II</h2><p>3.</p>"
+        )
+        assert extract_body(book(body)).chapters[0] == ("CHAPTER I", ("One.", "Two."))
+
+
+class TestBackMatter:
+    def test_listings_after_the_last_chapter_heading_are_dropped(self) -> None:
+        body = (
+            "<h2>CHAPTER I</h2><p>The story ends.</p>"
+            "<h2>Another Book</h2><p>A thrilling tale.</p><p>12mo. Cloth. $1.25</p>"
+        )
+        assert paragraphs(body) == ["The story ends."]
+
+    def test_the_end_closes_the_last_chapter(self) -> None:
+        body = "<h2>CHAPTER I</h2><p>The story ends.</p><p>THE END.</p><p>Printed in Bavaria.</p>"
+        assert paragraphs(body) == ["The story ends."]
+
+    def test_a_publishers_catalogue_without_headings_is_cut(self) -> None:
+        catalogue = "".join(
+            f"<p>A Book Number {i}. In One Volume, 12mo., Price 5s.</p><p>Much praised.</p>"
+            for i in range(3)
+        )
+        body = f"<h2>CHAPTER I</h2><p>The story ends here at last.</p><p>LONDON:</p>{catalogue}"
+        assert paragraphs(body) == ["The story ends here at last."]
+
+    def test_one_price_in_the_story_does_not_cut_it(self) -> None:
+        body = "<h2>CHAPTER I</h2><p>He paid the price of it.</p><p>Then he went home.</p>"
+        assert paragraphs(body) == ["He paid the price of it.", "Then he went home."]
+
+
+class TestInlineNoise:
+    def chapter(self, inner: str) -> list[str]:
+        return paragraphs(f"<h2>CHAPTER I</h2>{inner}")
+
+    def test_page_numbers_are_removed(self) -> None:
+        assert self.chapter('<p>one <span class="pagenum">[Pg 5]</span>two</p>') == ["one two"]
+
+    def test_a_footnote_anchor_and_its_note_are_removed(self) -> None:
+        inner = (
+            '<p>A word.<a class="fnanchor" href="#fn1">[1]</a> More.</p>'
+            '<div class="footnote"><p>[1] The note.</p></div>'
+        )
+        assert self.chapter(inner) == ["A word. More."]
+
+    def test_a_typed_footnote_is_removed_even_across_paragraphs(self) -> None:
+        inner = "<p>He spoke. [Footnote: A note that quotes</p><p>a verse.] Then left.</p>"
+        assert self.chapter(inner) == ["He spoke.", "Then left."]
+
+    def test_brackets_left_by_a_lettered_anchor_are_removed(self) -> None:
+        assert self.chapter('<p>"Oksunae!"[<a href="#A">A</a>]</p>') == ['"Oksunae!"']
+
+    def test_an_authors_gloss_in_brackets_is_kept(self) -> None:
+        assert self.chapter("<p>skordon! [garlic] he said.</p>") == ["skordon! [garlic] he said."]
+
+    def test_illustrations_and_captions_are_removed(self) -> None:
+        inner = (
+            '<div class="figcenter"><img src="a.jpg" alt="A boy"><p class="caption">'
+            "THE BOY RAN.</p></div><p>Text.</p>"
+        )
+        assert self.chapter(inner) == ["Text."]
+
+    def test_a_thought_break_is_not_a_paragraph(self) -> None:
+        assert self.chapter("<p>One.</p><p>* * *</p><p>Two.</p>") == ["One.", "Two."]
+
+    def test_a_drop_cap_is_joined_to_its_word(self) -> None:
+        assert self.chapter('<p><span class="dropcap">T</span>HERE was once.</p>') == [
+            "THERE was once."
+        ]
+
+    def test_a_line_break_inside_a_paragraph_is_kept(self) -> None:
+        assert self.chapter("<p>Dear Sir,<br>I write.</p>") == ["Dear Sir,\nI write."]
+
+    def test_a_stanza_is_one_paragraph_of_lines(self) -> None:
+        inner = (
+            '<div class="poem"><div class="stanza"><span class="i0">Line one,<br></span>'
+            '<span class="i0">line two.<br></span></div></div>'
+        )
+        assert self.chapter(inner) == ["Line one,\nline two."]
+
+
+class Whole:
+    """Each paragraph is one sentence."""
+
+    label = "whole"
+
+    @property
+    def settings(self) -> dict[str, object]:
+        return {}
+
+    def __call__(self, paragraphs: Sequence[str]) -> list[list[Span]]:
+        return [[(0, len(p))] for p in paragraphs]
+
+
+class TestPreprocessor:
+    def test_prose_holds_the_body_and_its_chapters(self) -> None:
+        prose = GutenbergHtmlProse(Whole()).to_prose(book(NOVEL))
+        assert prose.text == "It was a dark night.\nShe said no.\nMorning came."
+        assert [c.title for c in prose.chapters] == ["CHAPTER I / THE BEGINNING", "CHAPTER II"]
+
+    def test_what_was_dropped_is_reported(self) -> None:
+        prose = GutenbergHtmlProse(Whole()).to_prose(book(NOVEL))
+        assert "PREFACE" in prose.report["dropped_sections"]  # type: ignore[operator]
+
+    def test_a_refused_book_yields_no_text_and_says_why(self) -> None:
+        prose = GutenbergHtmlProse(Whole()).to_prose(book("<p>No headings.</p>"))
+        assert prose.text == ""
+        assert prose.report["failure"] == "no chapter headings"

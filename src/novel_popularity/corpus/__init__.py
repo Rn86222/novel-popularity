@@ -5,37 +5,39 @@ from .gutenberg import (
     REVISION,
     GutenbergBook,
     GutenbergCorpus,
+    fetch_html,
     fiction_catalogue,
     load_catalogue,
-    load_texts,
+    load_html,
     sample_fiction,
 )
-from .sentences import (
-    MIN_UNIT_WORDS,
-    SAT_MODEL_ID,
-    SAT_REVISION,
-    Prose,
-    SaTSegmenter,
-)
+from .gutenberg_html import GutenbergHtmlProse, extract_body, html_prose_label
+from .prose import Chapter, Prose, Span
+from .sentences import SAT_MODEL_ID, SAT_REVISION, SaTSegmenter
 from .units import MIN_UNIT_CHARS, long_enough, spaces_words
 
 __all__ = [
     "DATASET_ID",
     "MIN_UNIT_CHARS",
-    "MIN_UNIT_WORDS",
     "REVISION",
     "SAT_MODEL_ID",
     "SAT_REVISION",
     "AozoraCorpus",
     "AozoraLines",
+    "Chapter",
     "Corpus",
     "GutenbergBook",
     "GutenbergCorpus",
+    "GutenbergHtmlProse",
     "Prose",
     "SaTSegmenter",
+    "Span",
+    "extract_body",
+    "fetch_html",
     "fiction_catalogue",
+    "html_prose_label",
     "load_catalogue",
-    "load_texts",
+    "load_html",
     "long_enough",
     "sample_fiction",
     "spaces_words",

@@ -79,7 +79,8 @@ class Rule:
         return {"share": self._share}
 
     def to_prose(self, raw: str) -> Prose:
-        return Prose(raw[: int(len(raw) * self._share)], ())
+        kept = int(len(raw) * self._share)
+        return Prose(raw[:kept], (), ((0, kept),) if kept else (), (), len(raw))
 
 
 class Books:
@@ -148,7 +149,7 @@ class TestPrepareProse:
 
 def test_prose_under_another_preprocessing_is_refused(tmp_path: Path) -> None:
     prose = tmp_path / "1.json"
-    StoredProse(1, "other", "text", (), 1.0, {}).save(prose)
+    StoredProse(1, "other", "text", (), (), (), 1.0, {}, {}).save(prose)
     scorer = FakeScorer(make_metadata(preprocessing="mine"))
     with pytest.raises(ValueError, match="preprocessed as 'other'"):
         _load_or_score(tmp_path / "1.npz", prose, scorer, force=False)  # type: ignore[arg-type]
