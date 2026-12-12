@@ -8,11 +8,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
+from multiprocessing import Pool
 from pathlib import Path
 from typing import Any, Final
 
@@ -20,6 +20,9 @@ import pandas as pd
 from datasets import load_dataset
 
 from novel_popularity.config import data_dir, ensure_dir, today
+
+from .gutenberg_html import readable_chars
+from .novels import SELECTION_VERSION, catalogue_exclusions
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +33,11 @@ DATASET_ID = "sedthh/gutenberg_english"
 REVISION = "28973b04f28fd7be4a6186a042bc26159d4366ca"
 """The catalogue the novels are drawn from: 48,284 English books and their LoC metadata."""
 
-FICTION_LOCC = frozenset({"PZ"})
-"""LoC class for fiction. PR and PS are left out: they also cover poetry, drama and essays."""
+MIN_CHARS: Final = 50_000
+"""Default floor on body length. Not yet justified; see docs/PIPELINE.md."""
 
-_FICTION_SUBJECT = re.compile(r"\bfiction\b", re.IGNORECASE)
-"""LoC subject headings mark novels with a "-- Fiction" subdivision."""
-
-MIN_CHARS = 50_000
-"""Books shorter than this are not drawn. Not yet justified; see docs/PIPELINE.md."""
+NO_HTML: Final = "no HTML on disk"
+TOO_SHORT: Final = "shorter than the minimum"
 
 
 @dataclass(frozen=True)
@@ -62,51 +62,84 @@ class GutenbergBook:
         )
 
 
-def _is_fiction(subjects: str, locc: str) -> bool:
-    if any(code.strip() in FICTION_LOCC for code in locc.split(";")):
-        return True
-    return bool(_FICTION_SUBJECT.search(subjects))
-
-
 def load_catalogue() -> pd.DataFrame:
     """Metadata for every book in the snapshot, one row per Gutenberg text."""
     dataset = load_dataset(DATASET_ID, revision=REVISION, split="train")
-    rows = []
-    for metadata_json, n_chars in zip(
-        dataset["METADATA"], (len(t) for t in dataset["TEXT"]), strict=True
-    ):
-        book = GutenbergBook.from_metadata(json.loads(metadata_json))
-        rows.append({**book.__dict__, "n_chars": n_chars})
-
+    rows = [GutenbergBook.from_metadata(json.loads(m)).__dict__ for m in dataset["METADATA"]]
     catalogue = pd.DataFrame(rows)
     logger.info("catalogue: %d books in %s@%s", len(catalogue), DATASET_ID, REVISION[:8])
     return catalogue
 
 
-def fiction_catalogue(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
-    """The subset that is book-length narrative fiction."""
+def candidate_novels() -> pd.DataFrame:
+    """Books the catalogue alone does not rule out; their length needs the HTML."""
     catalogue = load_catalogue()
-    is_fiction = [
-        _is_fiction(subjects, locc)
-        for subjects, locc in zip(catalogue["subjects"], catalogue["locc"], strict=True)
-    ]
-    selected = catalogue[pd.Series(is_fiction, index=catalogue.index)]
-    selected = selected[selected["n_chars"] >= min_chars]
-    logger.info(
-        "fiction: %d of %d books are book-length narrative fiction",
-        len(selected),
-        len(catalogue),
-    )
-    return selected.reset_index(drop=True)
+    reasons = catalogue_exclusions(catalogue)
+    logger.info("catalogue rules leave %d of %d books", int((reasons == "").sum()), len(catalogue))
+    return catalogue[reasons == ""].reset_index(drop=True)
 
 
-def sample_fiction(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataFrame:
+def novel_catalogue(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
+    """Whole, single prose novels whose body is at least ``min_chars`` long."""
+    candidates = candidate_novels()
+    lengths = body_lengths([int(t) for t in candidates["text_id"]])
+    candidates["n_chars"] = candidates["text_id"].map(lengths)
+    missing = int(candidates["n_chars"].isna().sum())
+    if missing:
+        logger.warning(
+            "%d candidates have %s; run scripts/fetch_gutenberg_html.py", missing, NO_HTML
+        )
+    novels = candidates[candidates["n_chars"] >= min_chars].copy()
+    novels["n_chars"] = novels["n_chars"].astype(int)
+    logger.info("%d novels are at least %d characters long", len(novels), min_chars)
+    return novels.reset_index(drop=True)
+
+
+def sample_novels(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataFrame:
     """Draw ``n`` novels uniformly at random."""
-    catalogue = fiction_catalogue(min_chars=min_chars)
+    catalogue = novel_catalogue(min_chars=min_chars)
     if n >= len(catalogue):
         logger.info("requested %d books, taking all %d available", n, len(catalogue))
         return catalogue
     return catalogue.sample(n=n, random_state=seed).reset_index(drop=True)
+
+
+_LENGTH_PROCESSES: Final = 16
+
+
+def body_lengths(text_ids: list[int]) -> dict[int, int]:
+    """Readable characters between each book's Gutenberg header and footer, cached by digest."""
+    digests = _manifest_digests()
+    cache_path = html_dir() / "lengths.parquet"
+    cached: dict[tuple[int, str], int] = {}
+    if cache_path.exists():
+        frame = pd.read_parquet(cache_path)
+        cached = {(int(t), str(d)): int(n) for t, d, n in frame.itertuples(index=False)}
+    wanted = [(t, digests[t]) for t in text_ids if t in digests and html_path(t).exists()]
+    pending = [key for key in wanted if key not in cached]
+    if pending:
+        logger.info("measuring the body of %d books", len(pending))
+        with Pool(_LENGTH_PROCESSES) as pool:
+            measured = pool.map(_measure, [t for t, _ in pending], chunksize=20)
+        cached.update(dict(zip(pending, measured, strict=True)))
+        pd.DataFrame(
+            [(t, d, n) for (t, d), n in cached.items()], columns=["text_id", "sha256", "n_chars"]
+        ).to_parquet(cache_path, index=False)
+    return {t: cached[(t, d)] for t, d in wanted}
+
+
+def _measure(text_id: int) -> int:
+    return readable_chars(html_path(text_id).read_text(encoding="utf-8"))
+
+
+def _manifest_digests() -> dict[int, str]:
+    if not manifest_path().exists():
+        return {}
+    with manifest_path().open(encoding="utf-8") as records:
+        return {
+            int(r["text_id"]): str(r["sha256"])
+            for r in (json.loads(line) for line in records if line.strip())
+        }
 
 
 def html_dir() -> Path:
@@ -229,10 +262,13 @@ class GutenbergCorpus:
 
     @property
     def label(self) -> str:
-        return f"gutenberg-html-from-{DATASET_ID}@{self.revision}"
+        return (
+            f"gutenberg-novels-{SELECTION_VERSION}-min{self.min_chars}"
+            f"-from-{DATASET_ID}@{self.revision}"
+        )
 
     def sample(self, n: int, *, seed: int) -> pd.DataFrame:
-        return sample_fiction(n, seed=seed, min_chars=self.min_chars)
+        return sample_novels(n, seed=seed, min_chars=self.min_chars)
 
     def texts(self, text_ids: list[int]) -> dict[int, str]:
         return load_html(text_ids)

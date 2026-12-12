@@ -5,11 +5,13 @@ from .gutenberg import (
     REVISION,
     GutenbergBook,
     GutenbergCorpus,
+    body_lengths,
+    candidate_novels,
     fetch_html,
-    fiction_catalogue,
     load_catalogue,
     load_html,
-    sample_fiction,
+    novel_catalogue,
+    sample_novels,
 )
 from .gutenberg_html import GutenbergHtmlProse, extract_body, html_prose_label
 from .prose import Chapter, Prose, Span
@@ -32,13 +34,15 @@ __all__ = [
     "Prose",
     "SaTSegmenter",
     "Span",
+    "body_lengths",
+    "candidate_novels",
     "extract_body",
     "fetch_html",
-    "fiction_catalogue",
     "html_prose_label",
     "load_catalogue",
     "load_html",
     "long_enough",
-    "sample_fiction",
+    "novel_catalogue",
+    "sample_novels",
     "spaces_words",
 ]

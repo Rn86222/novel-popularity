@@ -154,23 +154,7 @@ class Extraction:
 
 def extract_body(document: str) -> Extraction:
     """Chapters of paragraphs from a Gutenberg ``pg<id>-images.html`` file."""
-    root = lxml_html.document_fromstring(document)
-    if not isinstance(root, HtmlElement):
-        raise TypeError(f"lxml parsed the document as {type(root).__name__}, not HTML")
-    body = root.body
-    boilerplate = [
-        element
-        for element in body.iter()
-        if isinstance(element.tag, str)
-        and (
-            element.get("id") in ("pg-header", "pg-footer")
-            or "pg-boilerplate" in (element.get("class") or "").split()
-        )
-    ]
-    for element in boilerplate:
-        if element.getparent() is not None:
-            element.drop_tree()
-
+    body = _body(document)
     source_chars = len(_collapse(body.text_content()))
     removed = Counter[str]()
     _drop_noise(body, removed)
@@ -272,6 +256,32 @@ def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[s
             break
     removed["trailing matter"] += sum(len(p) for p in paragraphs[end:])
     return paragraphs[:end]
+
+
+def readable_chars(document: str) -> int:
+    """Characters of text between the Gutenberg header and footer, whitespace collapsed."""
+    return len(_collapse(_body(document).text_content()))
+
+
+def _body(document: str) -> HtmlElement:
+    """The ``<body>`` with Gutenberg's header, footer and licence removed."""
+    root = lxml_html.document_fromstring(document)
+    if not isinstance(root, HtmlElement):
+        raise TypeError(f"lxml parsed the document as {type(root).__name__}, not HTML")
+    body = root.body
+    boilerplate = [
+        element
+        for element in body.iter()
+        if isinstance(element.tag, str)
+        and (
+            element.get("id") in ("pg-header", "pg-footer")
+            or "pg-boilerplate" in (element.get("class") or "").split()
+        )
+    ]
+    for element in boilerplate:
+        if element.getparent() is not None:
+            element.drop_tree()
+    return body
 
 
 def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:

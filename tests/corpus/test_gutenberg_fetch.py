@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -41,3 +42,31 @@ def test_a_file_is_recorded_once() -> None:
     gutenberg._record_unlisted([1])
     gutenberg._record_unlisted([1])
     assert listed() == [1]
+
+
+def test_a_book_is_measured_again_when_its_html_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gutenberg, "Pool", SerialPool)
+    put(1, "<html><body><p>one two</p></body></html>")
+    gutenberg._record_unlisted([1])
+    assert gutenberg.body_lengths([1]) == {1: 7}
+    put(1, "<html><body><p>one two three</p></body></html>")
+    gutenberg.manifest_path().unlink()
+    gutenberg._record_unlisted([1])
+    assert gutenberg.body_lengths([1]) == {1: 13}
+
+
+class SerialPool:
+    """Stands in for multiprocessing.Pool so the test stays in one process."""
+
+    def __init__(self, processes: int) -> None:
+        del processes
+
+    def __enter__(self) -> SerialPool:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def map(self, function: Callable[[int], int], items: list[int], chunksize: int) -> list[int]:
+        del chunksize
+        return [function(item) for item in items]
