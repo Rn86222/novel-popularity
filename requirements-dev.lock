@@ -86,6 +86,9 @@ joblib==1.5.3
     # via scikit-learn
 librt==0.15.0
     # via mypy
+lxml==6.2.1
+    # via novel-popularity
+lxml-stubs==0.5.1
 markdown-it-py==4.2.0
     # via rich
 markupsafe==3.0.3

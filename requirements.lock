@@ -80,6 +80,8 @@ jinja2==3.1.6
     # via torch
 joblib==1.5.3
     # via scikit-learn
+lxml==6.2.1
+    # via novel-popularity
 markdown-it-py==4.2.0
     # via rich
 markupsafe==3.0.3
