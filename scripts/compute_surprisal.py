@@ -15,8 +15,15 @@ from typing import Final
 
 from novel_popularity import pipeline
 from novel_popularity.config import today
-from novel_popularity.corpus import AozoraCorpus, AozoraLines, Corpus, GutenbergCorpus, SaTSegmenter
-from novel_popularity.corpus.sentences import segmentation_label
+from novel_popularity.corpus import (
+    AozoraCorpus,
+    AozoraLines,
+    Corpus,
+    GutenbergCorpus,
+    GutenbergHtmlProse,
+    SaTSegmenter,
+    html_prose_label,
+)
 from novel_popularity.surprisal import (
     DEFAULT_CONTEXT_PREFIX,
     DEFAULT_WINDOW_SIZE,
@@ -29,12 +36,19 @@ class CorpusSetup:
     corpus: Corpus
     preprocessing_label: str
     """Resolved without building the preprocessor: scoring needs the label only."""
-    preprocessor: Callable[[], pipeline.Preprocessor]
+    preprocessor: Callable[[str], pipeline.Preprocessor]
+    """Takes the device for any model the preprocessing runs."""
 
 
 CORPORA: Final[dict[str, Callable[[], CorpusSetup]]] = {
-    "gutenberg": lambda: CorpusSetup(GutenbergCorpus(), segmentation_label(), SaTSegmenter),
-    "aozora": lambda: CorpusSetup(AozoraCorpus(), AozoraLines().label, AozoraLines),
+    "gutenberg": lambda: CorpusSetup(
+        GutenbergCorpus(),
+        html_prose_label(),
+        lambda device: GutenbergHtmlProse(
+            SaTSegmenter(device=device, dtype="float16" if device == "cuda" else "float32")
+        ),
+    ),
+    "aozora": lambda: CorpusSetup(AozoraCorpus(), AozoraLines().label, lambda _: AozoraLines()),
 }
 
 
@@ -62,6 +76,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--prose-only", action="store_true", help="write the preprocessed text and exit"
     )
+    parser.add_argument(
+        "--preprocess-device", default="cuda", help="device for the sentence segmenter"
+    )
     return parser.parse_args()
 
 
@@ -86,7 +103,11 @@ def main() -> int:
     prose = pipeline.prose_run(label, corpus=source.label, date=args.date)
     if args.prose_only:
         written = pipeline.prepare_prose(
-            shard, setup.preprocessor(), prose, source=source, force=args.force
+            shard,
+            setup.preprocessor(args.preprocess_device),
+            prose,
+            source=source,
+            force=args.force,
         )
         print(f"wrote prose for {written} books into {prose.directory}")
         return 0

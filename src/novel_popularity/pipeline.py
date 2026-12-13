@@ -11,9 +11,16 @@ from typing import Protocol
 import pandas as pd
 from tqdm import tqdm
 
-from .config import Run, ensure_dir, resolve_run
-from .corpus import Corpus, Prose
-from .surprisal import HFSurprisalScorer, ScoredDocument, ScoringMetadata
+from .config import Run, ensure_dir, output_dir, resolve_run
+from .corpus import Chapter, Corpus, Prose, Span
+from .surprisal import (
+    AGGREGATION_VERSION,
+    HFSurprisalScorer,
+    ScoredDocument,
+    ScoringMetadata,
+    aggregate,
+    token_offsets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +97,11 @@ def scoring_run(metadata: ScoringMetadata, *, prose_slug: str, date: str) -> Run
 
 
 def surprisal_dir(run: Run) -> Path:
-    return run.directory / "surprisal"
+    return surprisal_dir_of(run.directory)
+
+
+def surprisal_dir_of(scores: Path) -> Path:
+    return scores / "surprisal"
 
 
 class Preprocessor(Protocol):
@@ -109,15 +120,18 @@ class Preprocessor(Protocol):
 
 @dataclass(frozen=True)
 class StoredProse:
-    """Preprocessed text on disk, with what produced it."""
+    """Preprocessed text on disk, with its units and what produced it."""
 
     text_id: int
     label: str
     text: str
-    sentence_ends: tuple[int, ...]
+    sentences: tuple[Span, ...]
+    paragraphs: tuple[Span, ...]
+    chapters: tuple[Chapter, ...]
     retention: float
-    """Share of the raw characters kept."""
+    """Share of the source's readable characters kept."""
     settings: dict[str, object]
+    report: dict[str, object]
 
     def save(self, path: Path) -> None:
         path.write_text(
@@ -126,9 +140,12 @@ class StoredProse:
                     "text_id": self.text_id,
                     "label": self.label,
                     "text": self.text,
-                    "sentence_ends": list(self.sentence_ends),
+                    "sentences": [list(span) for span in self.sentences],
+                    "paragraphs": [list(span) for span in self.paragraphs],
+                    "chapters": [[c.start, c.end, c.title] for c in self.chapters],
                     "retention": self.retention,
                     "settings": self.settings,
+                    "report": self.report,
                 }
             ),
             encoding="utf-8",
@@ -141,9 +158,12 @@ class StoredProse:
             text_id=int(record["text_id"]),
             label=str(record["label"]),
             text=str(record["text"]),
-            sentence_ends=tuple(int(index) for index in record["sentence_ends"]),
+            sentences=tuple((int(s), int(e)) for s, e in record["sentences"]),
+            paragraphs=tuple((int(s), int(e)) for s, e in record["paragraphs"]),
+            chapters=tuple(Chapter(int(s), int(e), str(t)) for s, e, t in record["chapters"]),
             retention=float(record["retention"]),
             settings=dict(record["settings"]),
+            report=dict(record["report"]),
         )
 
 
@@ -182,7 +202,7 @@ def prepare_prose(
             logger.warning("%d is not in the corpus snapshot", text_id)
             continue
         prose = preprocessor.to_prose(raw)
-        retention = len(prose.text) / len(raw)
+        retention = prose.retention
         if not prose.text:
             # Not written, so the next pass retries it and reports it again.
             empty += 1
@@ -193,9 +213,12 @@ def prepare_prose(
             text_id=text_id,
             label=preprocessor.label,
             text=prose.text,
-            sentence_ends=prose.sentence_ends,
+            sentences=prose.sentences,
+            paragraphs=prose.paragraphs,
+            chapters=prose.chapters,
             retention=retention,
             settings=preprocessor.settings,
+            report=prose.report,
         ).save(destination / f"{text_id}.json")
         written += 1
 
@@ -296,3 +319,48 @@ def _load_or_score(
     document = scorer.score(stored.text, doc_id=str(stored.text_id))
     document.save(path)
     return document
+
+
+def units_dir(scores: Path) -> Path:
+    return scores / "units"
+
+
+def aggregate_units(scores: Path, *, force: bool = False) -> int:
+    """Write one table per book of surprisal per sentence, paragraph and chapter."""
+    from transformers import AutoTokenizer
+
+    settings = json.loads((scores / "manifest.json").read_text(encoding="utf-8"))["settings"]
+    prose = output_dir() / "prose" / str(settings["prose_run"])
+    tokenizer = AutoTokenizer.from_pretrained(
+        settings["tokenizer_id"], revision=settings["model_revision"]
+    )
+    destination = ensure_dir(units_dir(scores))
+    (destination / "manifest.json").write_text(
+        json.dumps({"aggregation": AGGREGATION_VERSION, "prose_run": settings["prose_run"]}),
+        encoding="utf-8",
+    )
+
+    written = 0
+    for path in tqdm(sorted(surprisal_dir_of(scores).glob("*.npz")), desc="units", unit="book"):
+        target = destination / f"{path.stem}.parquet"
+        if target.exists() and not force:
+            continue
+        document = ScoredDocument.load(path)
+        stored = StoredProse.load(prose / f"{path.stem}.json")
+        offsets = token_offsets(tokenizer, stored.text, document.token_ids)
+        levels = {
+            "sentence": list(stored.sentences),
+            "paragraph": list(stored.paragraphs),
+            "chapter": [(c.start, c.end) for c in stored.chapters],
+        }
+        tables = []
+        for level, spans in levels.items():
+            if spans:
+                table = aggregate(document.surprisal, offsets, stored.text, spans)
+                table.insert(0, "level", level)
+                if level == "chapter":
+                    table["title"] = [c.title for c in stored.chapters]
+                tables.append(table)
+        pd.concat(tables, ignore_index=True).to_parquet(target, index=False)
+        written += 1
+    return written

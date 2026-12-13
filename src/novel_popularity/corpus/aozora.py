@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import logging
 import re
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -16,8 +18,8 @@ import pandas as pd
 
 from novel_popularity.config import data_dir
 
-from .sentences import MIN_UNIT_WORDS, Prose, is_prose
-from .units import MIN_UNIT_CHARS
+from .prose import Prose, Span, assemble
+from .units import MIN_UNIT_CHARS, long_enough
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,17 @@ _MEMBER: Final = re.compile(r"cards/\d{6}/files/(\d+)_[^/]*/[^/]+\.txt$")
 FICTION_NDC: Final = re.compile(r"\bK?9\d3\b")
 """NDC 小説・物語 in any literature (913, 933, ...; ``K`` for children's books)."""
 _TERMINAL_RUN: Final = frozenset("。！？…」』.!?\"'”’")
+
+MIN_UNIT_WORDS: Final = 5
+"""Shorter spaced units are dropped as headings unless they end in sentence-final punctuation."""
+
+_LINE_FINAL: Final = frozenset(
+    ".!?\u2026"  # full stop, exclamation, question, ellipsis
+    "\"'\u201d\u2019\u00bb\u203a"  # the quotation marks that close a line of dialogue
+    "\u3002\uff01\uff1f"  # the same three, full width
+    "\u300d\u300f"  # the quotation marks that close Japanese dialogue
+)
+"""No brackets: ``[15]`` and ``{iv}`` are page numbers."""
 
 ID_COLUMN: Final = "作品ID"
 ROLE_COLUMN: Final = "役割フラグ"
@@ -92,6 +105,34 @@ def sentence_ends(text: str) -> tuple[int, ...]:
         if character in _TERMINAL_RUN
         and (index + 1 == len(text) or text[index + 1] not in _TERMINAL_RUN)
     )
+
+
+def is_prose(
+    unit: str, *, min_words: int = MIN_UNIT_WORDS, min_chars: int = MIN_UNIT_CHARS
+) -> bool:
+    """Whether a line is long enough or ends in sentence-final punctuation."""
+    stripped = unit.strip()
+    if not stripped:
+        return False
+    return (
+        long_enough(stripped, min_words=min_words, min_chars=min_chars)
+        or stripped[-1] in _LINE_FINAL
+    )
+
+
+def sentence_spans(paragraphs: Sequence[str]) -> list[list[Span]]:
+    """Sentences end after each run of sentence-final characters; a trailing rest is one more."""
+    result: list[list[Span]] = []
+    for paragraph in paragraphs:
+        spans: list[Span] = []
+        start = 0
+        for end in sentence_ends(paragraph):
+            spans.append((start, end + 1))
+            start = end + 1
+        if paragraph[start:].strip():
+            spans.append((start, len(paragraph)))
+        result.append(spans)
+    return result
 
 
 def _stamp(path: Path) -> tuple[int, int]:
@@ -238,5 +279,6 @@ class AozoraLines:
             unit = " ".join(line.split())
             if is_prose(unit, min_words=self.min_unit_words, min_chars=self.min_unit_chars):
                 kept.append(unit)
-        text = "\n".join(kept)
-        return Prose(text, sentence_ends(text))
+        # Chapters stay empty: strip_markup removes the 見出し annotations that would mark them.
+        prose = assemble([("", kept)], sentence_spans, source_chars=len(raw))
+        return dataclasses.replace(prose, chapters=())

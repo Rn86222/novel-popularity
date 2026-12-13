@@ -27,6 +27,7 @@ dependencies = [
     # alternative is a global constraint that wtpsplit must be imported first,
     # which nothing in the source can enforce. 7.5 MB against that.
     "torchvision==0.28.0+cu126",
+    "lxml>=6.2.1",
 ]
 readme = "README.md"
 requires-python = ">= 3.12"
@@ -56,6 +57,7 @@ dev-dependencies = [
     "pandas-stubs>=3.0.5.260730",
     "types-tqdm>=4.70.0.20260805",
     "types-requests>=2.33.0.20260712",
+    "lxml-stubs>=0.5.1",
 ]
 
 [tool.rye.scripts]

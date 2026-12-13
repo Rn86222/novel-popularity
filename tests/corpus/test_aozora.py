@@ -8,7 +8,9 @@ from novel_popularity.corpus.aozora import (
     AozoraCorpus,
     AozoraLines,
     gaiji_counts,
+    is_prose,
     sentence_ends,
+    sentence_spans,
     strip_markup,
 )
 from tests.corpus.aozora_catalogue import AUTHOR_NAME, build, make_text, row
@@ -69,9 +71,33 @@ class TestAozoraLines:
     def test_the_indenting_space_is_gone(self) -> None:
         assert not AozoraLines().to_prose("　吾輩は猫である。").text.startswith("　")
 
-    def test_sentence_ends_land_on_the_assembled_text(self) -> None:
+    def test_sentences_end_with_their_full_stop(self) -> None:
         prose = AozoraLines().to_prose(strip_markup(make_text()))
-        assert all(prose.text[index] in "。" for index in prose.sentence_ends)
+        assert [prose.text[s:e] for s, e in prose.sentences] == [
+            "吾輩は猫である。",
+            "名前はまだ無い。",
+            "どこで生れたか頓と見当がつかぬ。",
+        ]
+
+    def test_a_trailing_rest_without_a_full_stop_is_a_sentence(self) -> None:
+        assert sentence_spans(["あ。いう"]) == [[(0, 2), (2, 4)]]
+
+    def test_lines_are_paragraphs_and_no_chapters_are_claimed(self) -> None:
+        prose = AozoraLines().to_prose(strip_markup(make_text()))
+        assert len(prose.paragraphs) == 2
+        assert prose.chapters == ()
+
+
+class TestIsProse:
+    @pytest.mark.parametrize(
+        "unit", ["Down the Rabbit-Hole", "[15]", "{iv}", "By Charles Dickens", "十三", "×"]
+    )
+    def test_furniture_is_dropped(self, unit: str) -> None:
+        assert not is_prose(unit)
+
+    @pytest.mark.parametrize("unit", ["“Frequently.”", "He laughed.", "はい。", "「なぜ」"])
+    def test_short_prose_is_kept(self, unit: str) -> None:
+        assert is_prose(unit)
 
 
 class TestCorpus:
