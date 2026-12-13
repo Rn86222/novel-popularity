@@ -4,7 +4,7 @@
 
 ## 流れ
 
-`scripts/compute_surprisal.py` が抽出・前処理・surprisal の計算を順に行い、`scripts/aggregate_units.py` がその結果を文・段落・章ごとにまとめる。Gutenberg では、前処理の前に `scripts/fetch_gutenberg_html.py` で本の HTML を取得しておく。どの段も出力をディスクに残し、済んだ分を飛ばすので、途中で止まっても再開できる。
+`scripts/compute_surprisal.py` が抽出・前処理・surprisal の計算を順に行い、`scripts/aggregate_units.py` がその結果を文・段落・章ごとにまとめる。Gutenberg では、抽出の前に `scripts/fetch_gutenberg_html.py` で候補すべての HTML を取得しておく。選択は候補ごとに取り出した本文の長さを使うので、取得していない候補が残っていると抽出は止まる。どの段も出力をディスクに残し、済んだ分を飛ばすので、途中で止まっても再開できる。
 
 | 段 | 出力 | 実行ごとのディレクトリを分ける設定 |
 |---|---|---|
@@ -16,7 +16,7 @@
 各ディレクトリの `manifest.json` に設定一式が入る。設定が違う出力は別のディレクトリに入り、混ざらない。
 
 ```bash
-rye run python scripts/fetch_gutenberg_html.py --n-books 200
+rye run python scripts/fetch_gutenberg_html.py
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <HF の id> --n-books 200
 rye run python scripts/aggregate_units.py outputs/scores/<run>
@@ -55,7 +55,7 @@ rye run python scripts/aggregate_units.py outputs/scores/<run>
 
 #### 判定の規則と根拠
 
-`corpus/novels.py` が判定する。規則を変えたら `SELECTION_VERSION` を上げる。除外の理由は本ごとにすべて記録され、`corpus.selection()` で一覧できる。
+`corpus/novels.py` が判定する。規則を変えたら `SELECTION_VERSION` を上げる。本文による規則は取り出した本文を読むので、コーパスのラベルには `SELECTION_VERSION` と本文の取り出しの `EXTRACTION_VERSION` の両方が入る。除外の理由は本ごとにすべて記録され、`corpus.selection()` で一覧できる。
 
 | 条件 | 規則 | 根拠 |
 |---|---|---|
@@ -63,15 +63,15 @@ rye run python scripts/aggregate_units.py outputs/scores/<run>
 | 2 散文 | 件名に `Novels in verse`・`-- Poetry`・`Children's poetry`・`-- Drama` などがあれば除く。ただし `Poetry -- Juvenile fiction` のように同じ件名に `-- Fiction` があるものは、詩を題材にした小説なので数えない。題名の `Poems` も除く | SHM H 1800・H 1780 |
 | 1 作品集（目録） | 件名の `Short stories`・`Anthologies`・`Periodicals`、題名の `and Other …`・`Stories`・`Tales`・`Sketches` など、著者 `Various` | LCSH は `Short stories` を作品集に付ける（scope note）。Gutenberg は単独の短編にも付けるが（8冊を確認、918〜6,588語）、50,000文字以上の本で選ばれていたもの20冊のうち16冊は作品集だった。`Fairy tales` は The Water-Babies にも付くので使わない。題名の `;` も使わない（`; Or,` の別題と区別できず、60冊中9冊を誤って除いた） |
 | 1 作品集（本文） | 同じ形の章の目印で番号が 1 に戻り、その直前に作品の題名の見出しがある。`Story 2` などの目印がある。異なる作者名の見出しが2つ以上ある | `BOOK II`・`VOL. II`・番号だけの部など、別の形の目印の下での振り直しは1つの長編の部とみなす。題名が「: A Novel」の539冊で反応したのは15冊、「and Other Stories」の368冊では139冊 |
-| 3 作品全体 | 題名に `Volume 2`・`Part III`・`Chapters 11 to 15`・`(of 3)` などがあれば除く。`Complete`・`Volumes 1 to 3 (of 3)` は除かない | Gutenberg は巻ごとのファイルと全巻をまとめた Complete の両方を出す（FAQ 2002, V.35）。表記に決まった形はない |
+| 3 作品全体 | 題名に `Volume 2`・`v. 1/5`・`Part III`・`Chapters 11 to 15`・`(of 3)` などがあれば除く。`Complete`・`Volumes 1 to 3 (of 3)`・`v. 1-2` は除かない。作品の題名の後にある叢書の巻番号（`Le Cocu (Novels of Paul de Kock Volume XVIII)`）は巻の表記とみなさない | Gutenberg は巻ごとのファイルと全巻をまとめた Complete の両方を出す（FAQ 2002, V.35）。表記に決まった形はない。`v. 1/5` を認識していなかったときは、選ばれた本の36冊が分冊の1巻だった |
 | 4 長さ | 取り出した本文の文字数が下限以上 | 定義どおり |
 | 重複 | 副題と版の語を除いた題名と著者が同じものは、本文の最も長い1冊だけ残す | 分析の単位は作品 |
 
-2026年12月13日の目録（48,284冊）では、下限 50,000文字で 12,791冊が選ばれる。規則を決めた後に無作為に選んだ80冊を中身まで読むと、76冊が条件を満たした。誤りは、小説論（`Fiction` だけの件名）、実話の脱出記（`Adventure stories` の件名）、連作短編2冊（構造も件名も長編と区別できない）。除外されたフィクションの件名を持つ本60冊のうち、条件を満たすのに除外されていたのは、`;` の規則を除いた後で2冊（枠物語の `Tales of the Toys`、叢書の巻数を題名に持つ `Le Cocu (… Volume XVIII)`）。
+2026年12月13日の目録（48,284冊）では、下限 50,000文字で 12,837冊が選ばれる（選択 v6、本文の取り出し html-body-v11）。目録の規則のそれぞれで除かれた本を読んで確かめた結果は FINDINGS.md（2026-12-13、選択 v6）にある。選択 v5 の規則を決めた後に無作為に選んだ80冊を中身まで読むと、76冊が条件を満たした。誤りは、小説論（`Fiction` だけの件名）、実話の脱出記（`Adventure stories` の件名）、連作短編2冊（構造も件名も長編と区別できない）。除外されたフィクションの件名を持つ本60冊のうち、条件を満たすのに除外されていたのは、`;` の規則を除いた後で2冊（枠物語の `Tales of the Toys`、叢書の巻数を題名に持つ `Le Cocu (… Volume XVIII)`）。
 
 本文は、このデータセットの TEXT 列ではなく、Gutenberg が生成する HTML（`<id>/pg<id>-images.html`）から作る。TEXT 列は、生成コード（Open-Assistant の `project_gutenberg_crawler.ipynb`）を読むと HTML に BeautifulSoup の `get_text()` をかけたもので、段落（`<p>`）と章見出し（`<h2>` など）の区別が失われ、目次・広告・脚注・ページ番号・挿絵の説明文がそのまま残る。抽出した10冊でも、挿絵の説明文（`My Short Story Book with illustration of girl in nightgown carrying candle`）や HTML 版にしかない注記（`Scroll the mouse over the word`）が本文に入っていた。
 
-HTML は Gutenberg の rsync ミラー（`rsync.ibiblio.org::gutenberg-epub`）から取る。Gutenberg の robot policy（https://www.gutenberg.org/policy/robot_access.html）は gutenberg.org への自動アクセスを禁じ、一括取得の方法としてミラー、`/robot/harvest`、オフラインカタログを挙げている。生成ファイルは毎月作り直されるので、取得したファイルの SHA-256 とミラー上の時刻を `data/gutenberg/html/manifest.jsonl` に記録し、ファイル自体を残す。
+HTML は Gutenberg の rsync ミラー（`rsync.ibiblio.org::gutenberg-epub`）から取る。Gutenberg の robot policy（https://www.gutenberg.org/policy/robot_access.html）は gutenberg.org への自動アクセスを禁じ、一括取得の方法としてミラー、`/robot/harvest`、オフラインカタログを挙げている。生成ファイルは毎月作り直されるので、取得したファイルの SHA-256 とミラー上の時刻を `data/gutenberg/html/manifest.jsonl` に記録し、ファイル自体を残す。ミラーに見つからなかった本は `unavailable.json` に記録し、選択の理由を「no HTML on the mirror」とする。
 
 ### 青空文庫
 
@@ -95,23 +95,23 @@ NDC の3桁目が3（`x13`、小説・物語）で、20,000文字以上の作品
 | 対象 | 扱い | 根拠 |
 |---|---|---|
 | Gutenberg の冒頭と末尾 | `id="pg-header"`・`id="pg-footer"`・`class="pg-boilerplate"` の要素ごと除く | 生成 HTML はこの要素で囲む。テキスト版の定型文除去ツール（c-w `gutenberg`、gutenbergpy、SPGC、gutenberg-cleaner）はどれも行頭の目印文字列で切るもので、取り過ぎ・取り残しが報告されている（c-w/gutenberg issue #25, #27） |
-| ページ番号・挿絵・脚注・転記者注・目次 | クラス名の接頭辞（`pagenum`、`fig`、`illus`、`img`、`caption`、`footnote`、`fnanchor`、`tnote`、`transnote`、`toc`）と、`<table>`・`<img>` で要素ごと除く | Distributed Proofreaders の書式で使われる名前。脚注番号は、`#` へのリンクで中身が `[1]` などのものを除く |
+| ページ番号・挿絵・脚注・転記者注・目次 | クラス名の接頭辞（`pagenum`、`fig`、`illus`、`img`、`caption`、`footnote`、`fnanchor`、`tnote`、`transnote`、`toc`）と、`<table>`・`<img>` で要素ごと除く。挿絵の要素の中にある章の目印の見出しは残す。脚注番号は、`#` へのリンクで中身が `[1]` などのものを除く。ただし見出しの文字列全体がそのリンクなら除かない | Distributed Proofreaders の書式で使われる名前。`<h2><a href="#toc">I</a></h2>` の `I`・`V`・`X` が脚注番号として消え、The Tragic Muse（20085）などで章の区切りが失われていた。挿絵の `<div class="figcenter">` の中の章見出しが挿絵ごと消えていた（18662） |
 | テキストとして打ち込まれた注 | `[Footnote …]`・`[Illustration …]`・`[Transcriber's note …]`・`[Sidenote …]` を、段落をまたいでも対応する `]` まで除く | Scott（5950）では脚注が本文中に打ち込まれ、詩の引用を含んで段落をまたいでいた。作者自身の角括弧（`[garlic]` など）は残す |
-| 章の目印 | Chapter Captor（Pethe et al. 2020、`regex_util.py`、MIT）の規則に合わせる。`CHAPTER`・`BOOK`・`PART`・`STORY`・`LETTER`・`VOLUME` などの語の後に、正しい並びのローマ数字、算用数字（3桁まで）、1〜200 の英語の数詞が続く。`THE`・`NO.` を挟んでもよい。見出しタグのほか、クラス名が `chap`・`head` を含む段落と、章番号だけの段落も目印とする。語を伴わない番号は、1 から（第1章に見出しがない場合は 2 から）連続する並びに入るものだけを認める。英語の数詞に題名が続く見出しは認めない | 9,010冊の監査で、`LIL.`・`L. FRANK BAUM`・`1904`・`Seventh Thousand`・`Second Edition` を章とし、`Chapter Thirteen`・`CHAPTER THE SECOND`・`[p9] CHAPTER I`・`<p class="chapter">` を取りこぼしていた |
-| 本文の範囲（章のある本） | 番号の並びを始められる最初の章（番号 1・2 か、番号のない Prologue など）から、最後の章の終わりまで。最後の章より後は、前付け・後付けの見出しか作者名の見出し（`By …`）で打ち切る | Chapter Captor は最初の章見出しより前を前付けとする。続編の予告（`Chapter XXXII`）やシリーズの巻数（`Book VI`）から始めない |
+| 章の目印 | Chapter Captor（Pethe et al. 2020、`regex_util.py`、MIT）の規則に合わせる。`CHAPTER`・`BOOK`・`PART`・`STORY`・`LETTER`・`VOLUME` などの語の後に、正しい並びのローマ数字、算用数字（3桁まで）、1〜200 の英語の数詞が続く。`THE`・`NO.` を挟んでもよい。見出しタグのほか、クラス名が `chap`・`head` を含む段落と、章番号だけの段落も目印とする。語を伴わない番号は、1 から（第1章に見出しがない場合は 2 から）連続する並びに入るものだけを認める。`BOOK`・`PART`・`VOLUME` の番号は章の並びに数えず、その直後は 2 から始まってもよい。本文が始まった後の `NOTES`・`APPENDIX`・`GLOSSARY` などの下の番号だけの見出しは、語を伴う目印が来るまで章としない。`I` の後に句読点なしで語が続く見出しは、同じ本に `II` の後に句読点なしで語が続く見出しがあるときだけ目印とする。英語の数詞に題名が続く見出しは認めない | 9,010冊の監査で、`LIL.`・`L. FRANK BAUM`・`1904`・`Seventh Thousand`・`Second Edition` を章とし、`Chapter Thirteen`・`CHAPTER THE SECOND`・`[p9] CHAPTER I`・`<p class="chapter">` を取りこぼしていた。全体で通し番号の章が `BOOK SECOND` の下に続くと、`BOOK` の番号 2 の後の `VII` が並びに入らず失われた。本文の後の注（`NOTES.` の下の `I.`・`II.`）が章として本文に入った。代名詞の `I DEDICATE THIS BOOK` を第1章とし、章番号のやり直しとみなした |
+| 本文の範囲（章のある本） | `PROLOGUE`・`EPILOGUE` 以外の章の目印が1つもなければ章のない本として扱う。番号の並びを始められる最初の章（番号 1・2 か、番号のない Prologue など）から、最後の章の終わりまで。最後の章より後は、前付け・後付けの見出しか作者名の見出し（`By …`）で打ち切る | Chapter Captor は最初の章見出しより前を前付けとする。続編の予告（`Chapter XXXII`）やシリーズの巻数（`Book VI`）から始めない |
 | 本文の範囲（章のない本） | 前付け・後付けの見出しで区切られたひと続きの区切りのうち、語数が最も多いもの。その最初の40語以上の段落から始め、その前の短い行は文として終わるもの（会話など）だけ残す | 章のない中編・書簡体小説も条件では対象に入る。題名のページの行は短く、文として終わらない |
-| 見出しのまとまり | 章・前付け・後付けの見出しと、本の題名（Gutenberg の冒頭の `pg-title-no-subtitle`）と同じ見出しは、直前に段落がなくても新しい区切りを始める | 目次の表を除くと `Contents` と `CHAPTER I` が並び、第1章が目次ごと捨てられた。Balzac の献辞の見出しが作品の題名の真上にあり、作品ごと献辞として捨てられた |
+| 見出しのまとまり | 章・前付け・後付けの見出しと、本の題名（Gutenberg の冒頭の `pg-title-no-subtitle`）と同じ見出し（題名の先頭8文字以上と一致するものを含む）は、直前に段落がなくても新しい区切りを始める。ただし章の目印の直後の見出しは、前付け・後付けや題名の形でもその章の題とする | 目次の表を除くと `Contents` と `CHAPTER I` が並び、第1章が目次ごと捨てられた。Balzac の献辞の見出しが作品の題名の真上にあり、作品ごと献辞として捨てられた。`CHAPTER XII` の直後の章題 `The End of the Journey` が後付けとみなされ、第XII章が捨てられた（The Moon Pool、765） |
 | 目次・挿絵一覧の見出しの下の文章 | `Contents`・`Illustrations`・`List of …` の区切りは、最初の40語以上の段落の手前で終える | 一覧が表で書かれていると、その下に本文全体が入っていた |
 | 飾り文字 | alt が英字1文字の画像の直後の本文が小文字で始まれば、その文字を戻す | 画像を除くと章の最初の1文字が消えていた（`here was once`） |
 | 目次へ戻るリンク | 文字列が `Contents` などのリンクは除く。`toc` で始まるクラス名でも、リンク（`<a>`・`<span>`）は除かない | docutils の HTML は章見出しの文字列を `<a class="toc-backref">` で囲む |
-| 本文中の前付け・後付け | `NOTES`・`FOOTNOTES`・`GLOSSARY`・`ADVERTISEMENTS`・`THE END` などの見出しの区切りは除く。章の目印を含む区切りは除かない | 章題に目次へのリンクの文字列が入る本がある |
+| 本文中の前付け・後付け | `NOTES`・`FOOTNOTES`・`GLOSSARY`・`ADVERTISEMENTS`・`THE END` などの見出しの区切りは除く。`THE END`・`FINIS` は見出し全体がその語のときだけで、`The End of the Voyage` は章題とする。章の目印を含む区切りは除かない | 章題に目次へのリンクの文字列が入る本がある |
 | 最後の章の末尾 | 最後の章の後ろ25%にある `THE END`・`FINIS` だけの段落、転記者注、正誤表（`Page … changed to`）で切る。`End of …` は、後ろに残るのが章の10%以下で、`VOLUME`・`LETTER`・`DAY` などの区切りの語が続かないときだけ切る。価格・判型・出版社・「題名. By 著者.」を含む段落が6段落のうちに3つ以上集まり、以降の20%以上を占める最初の位置で切る。その後、末尾に残った印刷所・出版社・作者名の短い行を除く。`| Chapter 1 | | Chapter 2 |` の行はどこにあっても除く | 62229 は最後の章の後に見出しのない広告が約29,000文字（本の4割）続いていた。選ばれた300冊の約1割で、末尾に転記者注・正誤表・ナビゲーション・印刷所名・広告が残っていた。章のない作品は全体が1つの章なので、冒頭の転記者注や本文中の `End of the First Day` で切ってはいけない |
 | 文字を含まない段落 | 除く | `* * *` などの場面転換の記号 |
 | `<br>` | 改行として残す | 段落内に現れたのは詩の引用だった |
 
 文章のまとまり（40語以上の段落）が1つもない本は、推測せずに除き、理由を `report` に残す。
 
-2026年12月13日に取得した 19,886冊の HTML に当てはめると、19,834冊で本文を取り出せ、52冊は文章のまとまりがなかった。本文が元の文字数の50%未満の本は375冊で、多くは作品集・アンソロジー・作品ガイドだった。選ばれた本から読んだ80冊では、本文の範囲と章の分かれ方はすべて正しかったが、本文の末尾に出版社の広告・目次の残り・印刷所名が1段落残る本が約1割あった。末尾の規則を加えた後、同じ母集団の300冊で最後の段落にこうした語が残るのは6冊で、うち3冊は物語の文、2冊は広告の見出しの1行（`AT MODERATE PRICES` など）だった。末尾の規則で本文が10%以上減った本は 12,791冊中1冊（広告）、3%以上は14冊で、物語の途中で切れたものはなかった。
+2026年12月13日に取得した 19,886冊の HTML に当てはめると、19,834冊で本文を取り出せ、52冊は文章のまとまりがなかった。本文が元の文字数の50%未満の本は375冊で、多くは作品集・アンソロジー・作品ガイドだった。選ばれた本から読んだ80冊では、本文の範囲と章の分かれ方はすべて正しかったが、本文の末尾に出版社の広告・目次の残り・印刷所名が1段落残る本が約1割あった。末尾の規則を加えた後、同じ母集団の300冊で最後の段落にこうした語が残るのは6冊で、うち3冊は物語の文、2冊は広告の見出しの1行（`AT MODERATE PRICES` など）だった。末尾の規則で本文が10%以上減った本は 12,791冊中1冊（広告）、3%以上は14冊で、物語の途中で切れたものはなかった。以上は html-body-v10 での測定である。その後、取り出しの前後を全冊で比べると、章題が後付けの見出しの形の章が捨てられる、見出しのリンクの `I` が脚注番号として消える、などの誤りが見つかり、html-body-v11 で直した（FINDINGS.md 2026-12-13、html-body-v11）。
 
 ### 文の区切り: SaT
 
