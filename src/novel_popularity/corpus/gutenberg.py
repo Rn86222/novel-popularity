@@ -40,8 +40,9 @@ DATASET_ID = "sedthh/gutenberg_english"
 REVISION = "28973b04f28fd7be4a6186a042bc26159d4366ca"
 """The catalogue the novels are drawn from: 48,284 English books and their LoC metadata."""
 
-MIN_CHARS: Final = 50_000
-"""Default floor on body length. Not yet justified; see docs/PIPELINE.md."""
+MIN_WORDS: Final = 0
+MAX_WORDS: Final[int | None] = None
+"""No length bound unless a run names one."""
 
 NO_HTML: Final = "no HTML on the mirror"
 
@@ -85,7 +86,7 @@ def candidate_novels() -> pd.DataFrame:
     return catalogue[reasons == ""].reset_index(drop=True)
 
 
-def selection(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
+def selection(*, min_words: int = MIN_WORDS, max_words: int | None = MAX_WORDS) -> pd.DataFrame:
     """Every catalogue book with each reason it is left out; ``exclusion`` is empty for a novel."""
     books = load_catalogue()
     ids = [int(t) for t in books["text_id"]]
@@ -94,39 +95,50 @@ def selection(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
     profiles = body_profiles(candidates)
     _require_fetched([t for t in candidates if t not in profiles])
     n_chars: list[int | None] = []
+    n_words: list[int | None] = []
     for index, text_id in enumerate(ids):
         profile = profiles.get(text_id)
         if reasons[index] or profile is None:
             reasons[index] = reasons[index] or NO_HTML
             n_chars.append(None)
+            n_words.append(None)
             continue
         n_chars.append(profile.n_chars)
-        reasons[index] = "; ".join(body_exclusions(profile, min_chars=min_chars))
+        n_words.append(profile.n_words)
+        reasons[index] = "; ".join(
+            body_exclusions(profile, min_words=min_words, max_words=max_words)
+        )
     books["exclusion"] = reasons
     books["n_chars"] = pd.array(n_chars, dtype="Int64")
+    books["n_words"] = pd.array(n_words, dtype="Int64")
     passing = books[books["exclusion"] == ""]
     superseded = drop_duplicates(passing)
     books.loc[superseded.index[superseded], "exclusion"] = DUPLICATE
     logger.info(
         "%d novels of at least %d characters among %d books",
         int((books["exclusion"] == "").sum()),
-        min_chars,
+        min_words,
         len(books),
     )
     return books
 
 
-def novel_catalogue(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
-    """Whole, single prose novels whose body is at least ``min_chars`` long."""
-    books = selection(min_chars=min_chars)
+def novel_catalogue(
+    *, min_words: int = MIN_WORDS, max_words: int | None = MAX_WORDS
+) -> pd.DataFrame:
+    """Whole, single prose novels whose body is between ``min_words`` and ``max_words`` long."""
+    books = selection(min_words=min_words, max_words=max_words)
     novels = books[books["exclusion"] == ""].drop(columns="exclusion").copy()
     novels["n_chars"] = novels["n_chars"].astype(int)
+    novels["n_words"] = novels["n_words"].astype(int)
     return novels.reset_index(drop=True)
 
 
-def sample_novels(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataFrame:
+def sample_novels(
+    n: int, *, seed: int, min_words: int = MIN_WORDS, max_words: int | None = MAX_WORDS
+) -> pd.DataFrame:
     """Draw ``n`` novels uniformly at random."""
-    catalogue = novel_catalogue(min_chars=min_chars)
+    catalogue = novel_catalogue(min_words=min_words, max_words=max_words)
     if n >= len(catalogue):
         logger.info("requested %d books, taking all %d available", n, len(catalogue))
         return catalogue
@@ -153,10 +165,13 @@ def body_profiles(text_ids: list[int]) -> dict[int, BodyProfile]:
     cached: dict[tuple[int, str], BodyProfile] = {}
     if cache_path.exists():
         frame = pd.read_parquet(cache_path)
-        records = frame[frame["extraction"] == EXTRACTION_VERSION].to_dict("records")
+        current = frame["extraction"] == EXTRACTION_VERSION
+        # Profiles written before the word count was kept are measured again.
+        records = frame[current].to_dict("records") if "n_words" in frame else []
         cached = {
             (int(r["text_id"]), str(r["sha256"])): BodyProfile(
                 n_chars=int(r["n_chars"]),
+                n_words=int(r["n_words"]),
                 failure=None if pd.isna(r["failure"]) else str(r["failure"]),
                 restarts_under_new_title=int(r["restarts_under_new_title"]),
                 bylines_in_body=int(r["bylines_in_body"]),
@@ -183,6 +198,7 @@ def _profile(text_id: int) -> BodyProfile:
     extraction = extract_body(html_path(text_id).read_text(encoding="utf-8"))
     return BodyProfile(
         n_chars=sum(len(p) for _, paragraphs in extraction.chapters for p in paragraphs),
+        n_words=sum(len(p.split()) for _, paragraphs in extraction.chapters for p in paragraphs),
         failure=extraction.failure,
         restarts_under_new_title=extraction.restarts_under_new_title,
         bylines_in_body=extraction.bylines_in_body,
@@ -328,17 +344,19 @@ class GutenbergCorpus:
     """Novels drawn from the pinned catalogue, read as HTML; a :class:`~.base.Corpus`."""
 
     revision: str = REVISION
-    min_chars: int = MIN_CHARS
+    min_words: int = MIN_WORDS
+    max_words: int | None = MAX_WORDS
 
     @property
     def label(self) -> str:
+        bounds = f"words{self.min_words}-{self.max_words or 'any'}"
         return (
-            f"gutenberg-novels-{SELECTION_VERSION}-{EXTRACTION_VERSION}-min{self.min_chars}"
+            f"gutenberg-novels-{SELECTION_VERSION}-{EXTRACTION_VERSION}-{bounds}"
             f"-from-{DATASET_ID}@{self.revision}"
         )
 
     def sample(self, n: int, *, seed: int) -> pd.DataFrame:
-        return sample_novels(n, seed=seed, min_chars=self.min_chars)
+        return sample_novels(n, seed=seed, min_words=self.min_words, max_words=self.max_words)
 
     def texts(self, text_ids: list[int]) -> dict[int, str]:
         return load_html(text_ids)

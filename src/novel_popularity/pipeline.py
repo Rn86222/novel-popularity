@@ -80,6 +80,7 @@ def scoring_run(metadata: ScoringMetadata, *, prose_slug: str, date: str) -> Run
         "dtype": metadata.dtype,
         "window_size": metadata.window_size,
         "context_prefix": metadata.context_prefix,
+        "batch_size": metadata.batch_size,
         "preprocessing": metadata.preprocessing,
         "prose_run": prose_slug,
     }

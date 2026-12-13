@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
+import torch
+
 from novel_popularity import pipeline
 from novel_popularity.config import today
 from novel_popularity.corpus import (
@@ -24,6 +26,7 @@ from novel_popularity.corpus import (
     SaTSegmenter,
     html_prose_label,
 )
+from novel_popularity.corpus.gutenberg import MAX_WORDS, MIN_WORDS
 from novel_popularity.surprisal import (
     DEFAULT_CONTEXT_PREFIX,
     DEFAULT_WINDOW_SIZE,
@@ -40,15 +43,15 @@ class CorpusSetup:
     """Takes the device for any model the preprocessing runs."""
 
 
-CORPORA: Final[dict[str, Callable[[], CorpusSetup]]] = {
-    "gutenberg": lambda: CorpusSetup(
-        GutenbergCorpus(),
+CORPORA: Final[dict[str, Callable[[argparse.Namespace], CorpusSetup]]] = {
+    "gutenberg": lambda args: CorpusSetup(
+        GutenbergCorpus(min_words=args.min_words, max_words=args.max_words),
         html_prose_label(),
         lambda device: GutenbergHtmlProse(
             SaTSegmenter(device=device, dtype="float16" if device == "cuda" else "float32")
         ),
     ),
-    "aozora": lambda: CorpusSetup(AozoraCorpus(), AozoraLines().label, lambda _: AozoraLines()),
+    "aozora": lambda _: CorpusSetup(AozoraCorpus(), AozoraLines().label, lambda _: AozoraLines()),
 }
 
 
@@ -57,6 +60,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--corpus", choices=sorted(CORPORA), required=True)
     parser.add_argument("--model", required=True, help="Hugging Face id of a causal LM")
     parser.add_argument("--n-books", type=int, default=200)
+    parser.add_argument(
+        "--min-words", type=int, default=MIN_WORDS, help="Gutenberg: shortest body to draw"
+    )
+    parser.add_argument(
+        "--max-words", type=int, default=MAX_WORDS, help="Gutenberg: longest body to draw"
+    )
+    parser.add_argument("--dtype", choices=["bfloat16", "float32"], default="bfloat16")
+    parser.add_argument("--batch-size", type=int, default=1, help="windows per forward pass")
     parser.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
     parser.add_argument(
         "--context-prefix",
@@ -86,7 +97,7 @@ def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    setup = CORPORA[args.corpus]()
+    setup = CORPORA[args.corpus](args)
     source = setup.corpus
     print(f"=== corpus: {source.label}")
     corpus = pipeline.build_corpus(source, args.n_books, date=args.date, force=args.force)
@@ -116,6 +127,8 @@ def main() -> int:
         args.model,
         window_size=args.window_size,
         context_prefix=args.context_prefix,
+        batch_size=args.batch_size,
+        dtype=getattr(torch, args.dtype),
         preprocessing=label,
     )
     run = pipeline.scoring_run(scorer.metadata, prose_slug=prose.slug, date=args.date)
