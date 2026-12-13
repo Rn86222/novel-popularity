@@ -30,7 +30,7 @@ from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v11"
+EXTRACTION_VERSION: Final = "html-body-v12"
 """Part of the preprocessing and corpus labels: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -84,7 +84,8 @@ _TITLE_ID: Final = "pg-title-no-subtitle"
 """The Gutenberg header's span holding the title without its subtitle."""
 
 _CONTENTS_LINK: Final = re.compile(
-    r"^\W*(?:(?:back|return|go)\s+to\s+)?(?:the\s+)?(?:table\s+of\s+)?contents\W*$", re.IGNORECASE
+    r"^\W*(?:(?:back|return|go)\s+to\s+)?(?:the\s+)?(?:(?:table\s+of\s+)?contents|toc)\W*$",
+    re.IGNORECASE,
 )
 """A link back to the contents, which some files put inside every chapter heading."""
 
@@ -139,11 +140,11 @@ _AFTERWORD: Final = re.compile(
 )
 """A transcriber's note or an erratum list: nothing after it is the work."""
 _IMPRINT: Final = re.compile(
-    r"(?i:\bprinted\s+by\b|\bpublishers?\b|\bprinters?\b|\bu\s*\.\s*s\s*\.\s*a\b)"
-    r"|\b[A-Z][\w']+\s+Press\b"
-    r"|\b[A-Z][\w.'&]*\s+(?:Company|Co\.|Limited|Ltd)\b"
+    r"(?i:\bprinted\s+by\b|\bprinted\s+in\s+(?:the\s+)?(?:great\s+britain|england|scotland|u\.?\s*s\.?\s*a|united\s+state|canada|germany|bavaria)|\bpublishers?\b|\bprinters?\b|\bu\s*\.\s*s\s*\.\s*a\b)"
+    r"|\b[A-Z][\w']+\s+(?:Press|PRESS)\b"
+    r"|\b[A-Z][\w.'&]*,?\s+(?:Company|Co\.|Limited|Ltd|COMPANY|CO\.|LIMITED|LTD)\b"
 )
-"""``Printed by Cassell & Company``, ``The Riverside Press``; not a sentence about the press."""
+"""``Printed by Cassell & Company``, ``THE GRESHAM PRESS``; not a sentence about the press."""
 _MAX_IMPRINT_WORDS: Final = 25
 _TAIL_SHARE: Final = 0.25
 """Back matter follows the work: an end marker earlier than this is a division within it."""
@@ -334,7 +335,7 @@ def extract_body(document: str) -> Extraction:
         chapters[-1][1].extend(_strip_notes(section.paragraphs, removed))
     if chapters:
         title, paragraphs = chapters[-1]
-        chapters[-1] = (title, _cut_trailing_matter(paragraphs, removed))
+        chapters[-1] = (title, _cut_trailing_matter(paragraphs, removed, chaptered=chaptered))
 
     nonempty = [i for i, (_, paragraphs) in enumerate(chapters) if paragraphs]
     return Extraction(
@@ -544,12 +545,15 @@ def _is_label(line: str) -> bool:
     return len(stripped.split()) < _MIN_UNIT_WORDS and not reads_as_sentence
 
 
-def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[str]:
+def _cut_trailing_matter(
+    paragraphs: list[str], removed: Counter[str], *, chaptered: bool
+) -> list[str]:
     """End the last chapter where the work ends and back matter that has no heading begins.
 
-    At ``THE END``, a transcriber's note or an erratum in the chapter's last quarter (an
-    undivided work is one chapter, so a note at its head or ``End of the First Day`` inside
-    it must not end it); at a run of publisher's listings; then imprint lines at the end.
+    At ``THE END`` anywhere in a chaptered book's last chapter, where a long catalogue can
+    follow; otherwise at ``THE END``, a transcriber's note or an erratum in the chapter's last
+    quarter (an undivided work is one chapter, so a note at its head or ``End of the First
+    Day`` inside it must not end it); at a run of publisher's listings; then imprint lines.
     """
     starts = list(accumulate((len(p) for p in paragraphs), initial=0))
     total = starts.pop()
@@ -568,10 +572,16 @@ def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[s
         ),
         len(paragraphs),
     )
+    # Not the chapter's first paragraph: a last chapter can be titled "The End".
+    last_end = max((i for i, p in enumerate(paragraphs) if i and _THE_END.match(p)), default=end)
+    if chaptered:
+        end = min(end, last_end)
+    at_the_end = end < len(paragraphs) and bool(_THE_END.match(paragraphs[end]))
     removed["transcriber's note"] += sum(len(paragraphs[i]) for i in early_notes)
     paragraphs = [p for i, p in enumerate(paragraphs) if i not in early_notes]
     end -= sum(1 for i in early_notes if i < end)
-    listing = [bool(_LISTING.search(p)) for p in paragraphs[:end]]
+    # After THE END there is nothing left to search; before it, listings are the story's.
+    listing = [] if at_the_end else [bool(_LISTING.search(p)) for p in paragraphs[:end]]
     listings_from = list(accumulate(reversed(listing), initial=0))[::-1]
     for start in (i for i, is_listing in enumerate(listing) if is_listing):
         dense = sum(listing[start : start + _LISTING_WINDOW]) >= _MIN_LISTINGS

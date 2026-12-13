@@ -437,3 +437,18 @@ def test_an_epilogue_alone_does_not_start_the_body() -> None:
     story = "Ukridge had a scheme for keeping chickens on a farm. " * 8
     body = f"<h2>UKRIDGE'S SCHEME</h2><p>{story}</p><h2>EPILOGUE</h2><p>They wed.</p>"
     assert paragraphs(body)[0] == story.strip()
+
+
+def test_a_long_catalogue_after_the_end_is_cut() -> None:
+    # Marjorie Dean, High School Senior (36325): the catalogue outweighs the last chapter.
+    ads = "".join(
+        f"<p>Marjorie Dean, College Freshman. A story for girls, volume {i}.</p>" for i in range(40)
+    )
+    body = f"<h2>CHAPTER I</h2><p>{ENDING}</p><p>THE END</p>{ads}"
+    assert paragraphs(body) == [ENDING]
+
+
+def test_a_heading_linked_back_to_toc_keeps_its_number() -> None:
+    # Heidi (20781): "XXI<a href="#toc">ToC</a>".
+    body = "".join(f'<h2>{n}<a href="#toc">ToC</a></h2><p>Text.</p>' for n in ["I", "II"])
+    assert titles(body) == ["I", "II"]
