@@ -13,7 +13,7 @@ from typing import Final
 
 import pandas as pd
 
-SELECTION_VERSION: Final = "v5"
+SELECTION_VERSION: Final = "v6"
 """Part of the corpus label: bump it whenever a rule below changes which books pass."""
 
 NOT_FICTION: Final = "no fiction subject"
@@ -66,12 +66,30 @@ _SEVERAL_AUTHORS: Final = re.compile(r"^various\b", re.IGNORECASE)
 # Condition 3: the whole work. Gutenberg releases each volume of a set and a "Complete"
 # file of all of them (FAQ 2002, V.35); titles mark the volume but follow no fixed form.
 _PART_TITLE: Final = re.compile(
-    r"\bvol(?:ume)?s?\.?\s*[\divxlc]+\b|\bpart\s+[\divxlc]+\b|\bbook\s+[\divxlc]+\b|"
+    r"\bvol(?:ume)?s?\.?\s*[\divxlc]+\b|\bv\.\s*\d+\b|\bpart\s+[\divxlc]+\b|\bbook\s+[\divxlc]+\b|"
     r"\bchapters?\s+[\divxlc]+\s*(?:to|through|[-\u2013\u2014])|\(of \d+\)",
     re.IGNORECASE,
 )
+_SERIES_VOLUME: Final = re.compile(
+    r"[\s.,;:(\u2014-]+(?:the\s+)?(?:(?:collected|poetical|prose)\s+)?(?:works|novels|writings)\s+of\s+"
+    r".*?vol(?:ume)?\.?\s*[\divxlc]+\b|[\s.,;:(\u2014-]+collection\s+of\s+.*?vol\.?\s*[\divxlc]+\b",
+    re.IGNORECASE,
+)
+"""``Le Cocu (Novels of Paul de Kock Volume XVIII)``: a whole work numbered in a series."""
+_TITLE_WORD: Final = re.compile(r"\b(?!(?:the|a|an)\b)[a-z]", re.IGNORECASE)
+
+
+def _without_series_volume(title: str) -> str:
+    """The title without a series volume number that follows the work's own title."""
+    match = _SERIES_VOLUME.search(title)
+    if match is None or not _TITLE_WORD.search(title[: match.start()]):
+        return title
+    return title[: match.start()] + title[match.end() :]
+
+
 _WHOLE_TITLE: Final = re.compile(
-    r"\bcomplete\b|\bvol(?:ume)?s?\.?\s*1\s*(?:to|-|and)\s*(\d+)\s*\(of\s+\1\)", re.IGNORECASE
+    r"\bcomplete\b|\bvol(?:ume)?s?\.?\s*1\s*(?:to|-|and)\s*(\d+)\s*\(of\s+\1\)|\bv\.\s*1(?:\s*[-,]\s*\d+)+",
+    re.IGNORECASE,
 )
 
 
@@ -107,7 +125,7 @@ def _collection(book: pd.Series) -> bool:
 
 
 def _part(book: pd.Series) -> bool:
-    title = _text(book["title"])
+    title = _without_series_volume(_text(book["title"]))
     return bool(_PART_TITLE.search(title)) and not _WHOLE_TITLE.search(title)
 
 

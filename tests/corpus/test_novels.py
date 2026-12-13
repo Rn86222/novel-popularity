@@ -86,6 +86,7 @@ def test_a_fairy_tale_subject_does_not() -> None:
         "Lucretia — Volume 01",
         "Adventures of Huckleberry Finn, Chapters 11 to 15",
         "Clarissa Harlowe, Volume 2 (of 9)",
+        "Les Misérables, v. 1/5: Fantine",
     ],
 )
 def test_a_part_of_a_novel_is_left_out(title: str) -> None:
@@ -93,7 +94,12 @@ def test_a_part_of_a_novel_is_left_out(title: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "title", ["Lucretia — Complete", "Griffith Gaunt; or, Jealousy Volumes 1 to 3 (of 3)"]
+    "title",
+    [
+        "Lucretia — Complete",
+        "Griffith Gaunt; or, Jealousy Volumes 1 to 3 (of 3)",
+        "Le Cocu (Novels of Paul de Kock Volume XVIII)",
+    ],
 )
 def test_a_complete_edition_is_whole(title: str) -> None:
     assert reasons(title, "Fiction") == ""
