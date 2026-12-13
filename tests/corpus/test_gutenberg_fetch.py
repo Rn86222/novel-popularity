@@ -75,3 +75,14 @@ class SerialPool:
     def map(self, function: Callable[[int], T], items: list[int], chunksize: int) -> list[T]:
         del chunksize
         return [function(item) for item in items]
+
+
+def test_a_candidate_never_looked_for_stops_the_selection() -> None:
+    with pytest.raises(RuntimeError, match="not been fetched"):
+        gutenberg._require_fetched([7])
+
+
+def test_a_candidate_the_mirror_lacks_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gutenberg, "_rsync", lambda paths, destination: None)
+    assert gutenberg.fetch_html([7]) == [7]
+    gutenberg._require_fetched([7])

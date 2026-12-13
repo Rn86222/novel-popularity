@@ -43,7 +43,7 @@ REVISION = "28973b04f28fd7be4a6186a042bc26159d4366ca"
 MIN_CHARS: Final = 50_000
 """Default floor on body length. Not yet justified; see docs/PIPELINE.md."""
 
-NO_HTML: Final = "no HTML on disk"
+NO_HTML: Final = "no HTML on the mirror"
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,9 @@ def selection(*, min_chars: int = MIN_CHARS) -> pd.DataFrame:
     books = load_catalogue()
     ids = [int(t) for t in books["text_id"]]
     reasons = list(catalogue_exclusions(books))
-    profiles = body_profiles([t for t, r in zip(ids, reasons, strict=True) if not r])
+    candidates = [t for t, r in zip(ids, reasons, strict=True) if not r]
+    profiles = body_profiles(candidates)
+    _require_fetched([t for t in candidates if t not in profiles])
     n_chars: list[int | None] = []
     for index, text_id in enumerate(ids):
         profile = profiles.get(text_id)
@@ -129,6 +131,16 @@ def sample_novels(n: int, *, seed: int, min_chars: int = MIN_CHARS) -> pd.DataFr
         logger.info("requested %d books, taking all %d available", n, len(catalogue))
         return catalogue
     return catalogue.sample(n=n, random_state=seed).reset_index(drop=True)
+
+
+def _require_fetched(lacking: list[int]) -> None:
+    """Stop unless every candidate without HTML was looked for on the mirror and is not there."""
+    unfetched = sorted(set(lacking) - set(_unavailable()))
+    if unfetched:
+        raise RuntimeError(
+            f"{len(unfetched)} candidate books have not been fetched (e.g. {unfetched[:5]}); "
+            "run scripts/fetch_gutenberg_html.py"
+        )
 
 
 _PROFILE_PROCESSES: Final = 16
@@ -205,7 +217,7 @@ _FETCH_BATCH: Final = 500
 
 
 def fetch_html(text_ids: list[int]) -> list[int]:
-    """Copy the HTML of books not yet on disk from the mirror. Returns the ids it lacks."""
+    """Copy the HTML of books not yet on disk from the mirror; record and return those it lacks."""
     _record_unlisted(text_ids)
     pending = [text_id for text_id in text_ids if not html_path(text_id).exists()]
     if pending:
@@ -218,7 +230,20 @@ def fetch_html(text_ids: list[int]) -> list[int]:
     missing = [text_id for text_id in text_ids if not html_path(text_id).exists()]
     if missing:
         logger.warning("%d books have no HTML on the mirror: %s", len(missing), missing[:10])
+    ensure_dir(html_dir())
+    unavailable_path().write_text(json.dumps(missing) + "\n", encoding="utf-8")
     return missing
+
+
+def unavailable_path() -> Path:
+    """The books the last fetch looked for on the mirror and did not find."""
+    return html_dir() / "unavailable.json"
+
+
+def _unavailable() -> list[int]:
+    if not unavailable_path().exists():
+        return []
+    return [int(t) for t in json.loads(unavailable_path().read_text(encoding="utf-8"))]
 
 
 def _rsync(relative_paths: list[str], destination: Path) -> None:
@@ -308,7 +333,7 @@ class GutenbergCorpus:
     @property
     def label(self) -> str:
         return (
-            f"gutenberg-novels-{SELECTION_VERSION}-min{self.min_chars}"
+            f"gutenberg-novels-{SELECTION_VERSION}-{EXTRACTION_VERSION}-min{self.min_chars}"
             f"-from-{DATASET_ID}@{self.revision}"
         )
 
