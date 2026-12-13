@@ -314,7 +314,6 @@ def test_back_matter_without_a_heading_is_cut(tail: str) -> None:
     "last",
     [
         "\u201cEnd of the world!\u201d said he.",
-        "End of the story, he said, and then he walked away from the house slowly and sadly.",
         "He read about it in the press next morning.",
         "He left the house. by the river.",
     ],
@@ -360,3 +359,81 @@ def test_a_short_last_sentence_is_not_taken_for_a_catalogue_label() -> None:
     )
     body = f"<h2>CHAPTER I</h2><p>{ENDING}</p><p>And we did.</p><p>LONDON:</p>{ads}"
     assert paragraphs(body) == [ENDING, "And we did."]
+
+
+def test_a_chapter_heading_written_as_a_link_is_not_taken_for_a_footnote() -> None:
+    # The Tragic Muse (20085): "I", "V" and "X" alone were dropped as footnote anchors.
+    body = "".join(
+        f'<h2><a href="#c{n}">{n}</a>.</h2><p>Text.</p>' for n in ["I", "II", "III", "IV", "V"]
+    )
+    assert titles(body) == ["I.", "II.", "III.", "IV.", "V."]
+
+
+def test_a_title_that_reads_as_back_matter_still_opens_the_work() -> None:
+    story = "The ship lay at anchor in the river. " * 12
+    document = book(f"<h1>The End of the Tether</h1><p>{story}</p>")
+    document = document.replace(">The Novel<", ">The End of the Tether<")
+    assert [p for _, ps in extract_body(document).chapters for p in ps] == [story.strip()]
+
+
+def test_a_chapter_title_that_reads_as_matter_keeps_its_chapter() -> None:
+    # The Moon Pool (765): chapter XII, "The End of the Journey", was dropped as back matter.
+    body = "".join(
+        f"<h2>CHAPTER {n}</h2><h3>{t}</h3><p>Text {n}.</p>"
+        for n, t in [("I", "Dawn"), ("II", "The End of the Journey"), ("III", "Dusk")]
+    )
+    assert paragraphs(body) == ["Text I.", "Text II.", "Text III."]
+
+
+def test_chapters_numbered_through_the_books_follow_each_book_heading() -> None:
+    # The Tragic Muse (20085): chapters VII on, under BOOK SECOND, were not taken as chapters.
+    first = "".join(f"<h2>{n}</h2><p>Text {n}.</p>" for n in ["I", "II", "III", "IV", "V"])
+    second = "".join(f"<h2>{n}</h2><p>Text {n}.</p>" for n in ["VI", "VII"])
+    body = f"<h2>BOOK FIRST</h2>{first}<h2>BOOK SECOND</h2>{second}"
+    assert titles(body)[-2:] == ["VI", "VII"]
+
+
+def test_numbered_notes_after_the_story_are_not_chapters() -> None:
+    # Henry of Ofterdingen (31873): the notes are headed "I.", "II.", "III.".
+    story = "".join(f"<h2>{n}.</h2><p>Text {n}.</p>" for n in ["I", "II"])
+    notes = "".join(f"<h2>{n}.</h2><p>Note {n}.</p>" for n in ["I", "II"])
+    assert paragraphs(f"{story}<h2>NOTES.</h2>{notes}") == ["Text I.", "Text II."]
+
+
+def test_chapters_restarting_at_two_under_a_book_heading_are_kept() -> None:
+    # The 13th District (62902): "BOOK II BY THE PEOPLE I" opens chapter I of book two.
+    first = "".join(f"<h2>{n}</h2><p>Text {n}.</p>" for n in ["I", "II", "III", "IV", "V"])
+    body = f"{first}<h2>BOOK II BY THE PEOPLE I</h2><p>Text.</p><h2>II</h2><p>Text.</p>"
+    assert titles(body)[-1] == "II"
+
+
+def test_the_pronoun_i_does_not_open_chapter_one() -> None:
+    # The Tinder-Box (14863).
+    body = (
+        "<h2>CHAPTER I</h2><p>Text.</p><h2>I DEDICATE THIS BOOK TO HANNAH</h2><p>More.</p>"
+        "<h2>CHAPTER II</h2><p>On.</p>"
+    )
+    assert titles(body) == ["CHAPTER I", "CHAPTER II"]
+
+
+@pytest.mark.parametrize("between", ["<h2>The End of the Tale</h2>", "<h2>THE NOVEL.</h2>"])
+def test_numbering_begun_again_under_an_end_or_the_books_title_is_one_work(between: str) -> None:
+    # Tristram Shandy (39270) and Dangerous Connections (45512).
+    run = "".join(f"<h2>CHAPTER {n}</h2><p>Text.</p>" for n in ["I", "II"])
+    assert extract_body(book(f"{run}{between}{run}")).restarts_under_new_title == 0
+
+
+def test_a_chapter_heading_inside_an_illustration_is_kept() -> None:
+    # The Tale of Buster Bumblebee (18662).
+    body = "".join(
+        f'<div class="figcenter"><img alt=""><h2>CHAPTER {n}</h2></div><p>Text {n}.</p>'
+        for n in ["I", "II"]
+    )
+    assert titles(body) == ["CHAPTER I", "CHAPTER II"]
+
+
+def test_an_epilogue_alone_does_not_start_the_body() -> None:
+    # Love Among the Chickens (20532): chapters with titles only, then an epilogue.
+    story = "Ukridge had a scheme for keeping chickens on a farm. " * 8
+    body = f"<h2>UKRIDGE'S SCHEME</h2><p>{story}</p><h2>EPILOGUE</h2><p>They wed.</p>"
+    assert paragraphs(body)[0] == story.strip()

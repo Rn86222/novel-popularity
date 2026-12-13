@@ -104,17 +104,28 @@ _DESCRIPTION_IN_PARAGRAPH: Final = re.compile(
 """``CHAPTER I.`` or ``CHAPTER I.—THE START``, not dialogue such as ``Chap I 'ad a row``."""
 _NARRATIVE_DIVISION: Final = re.compile(rf"^{_PAGE_ANCHOR}\W*(?i:prologue|epilogue|proem)\b")
 """Not in Chapter Captor's rules; part of the narrative all the same."""
+_PLAIN_ONE: Final = re.compile(rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*I\s+\S")
+"""``I THE START`` or the pronoun: ``I DEDICATE THIS BOOK``, ``"I DECIDED I WOULD"``."""
+_PLAIN_TWO: Final = re.compile(rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*II\s+[\"'\u201c\u2018(\[A-Z]")
 
 
-def is_chapter_marker(text: str, *, in_paragraph: bool = False) -> bool:
+def numbers_plain_titles(text: str) -> bool:
+    """Whether a heading reads ``II THE NEXT``: then ``I THE START`` in its book is a number."""
+    return bool(_PLAIN_TWO.match(" ".join(text.split())))
+
+
+def is_chapter_marker(text: str, *, in_paragraph: bool = False, plain_one: bool = True) -> bool:
     """Whether ``text`` names a chapter: ``CHAPTER THE SECOND``, ``XII.``, ``IV. The Spy``.
 
     A plain paragraph must hold only the number, as figures, or a description word and
     a number followed by punctuation: ``One.``, ``"I!"`` and ``I did.`` there are dialogue.
+    ``I`` and a word with nothing between is a number only if ``plain_one``.
     """
     stripped = " ".join(text.split())
     if _NARRATIVE_DIVISION.match(stripped):
         return True
+    if not plain_one and _PLAIN_ONE.match(stripped):
+        return False
     if in_paragraph:
         return bool(_DESCRIPTION_IN_PARAGRAPH.match(stripped) or _FIGURE_ALONE.match(stripped))
     return bool(
