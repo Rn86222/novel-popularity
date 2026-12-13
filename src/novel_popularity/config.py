@@ -71,7 +71,11 @@ class Run:
     def save(self) -> Run:
         """Create the directory and write the manifest if it is not there yet."""
         ensure_dir(self.directory)
-        if not self.manifest_path.exists():
+        if self.manifest_path.exists():
+            recorded = json.loads(self.manifest_path.read_text(encoding="utf-8")).get("settings")
+            if recorded != _normalise(self.settings):
+                raise RuntimeError(f"{self.directory} holds a run with other settings")
+        else:
             self.manifest_path.write_text(
                 json.dumps(
                     {"kind": self.kind, "date": self.date, "settings": _normalise(self.settings)},
@@ -102,5 +106,13 @@ def resolve_run(
             logger.warning("unreadable manifest %s, ignoring it", manifest_path)
             continue
         if record.get("settings") == wanted:
-            return Run(kind, str(record["date"]), name_parts, settings)
-    return Run(kind, date, name_parts, settings)
+            found = Run(kind, str(record["date"]), name_parts, settings)
+            suffix = manifest_path.parent.name.removeprefix(found.slug).lstrip("_")
+            return Run(kind, found.date, (*name_parts, suffix), settings) if suffix else found
+    run = Run(kind, date, name_parts, settings)
+    # Settings the name leaves out (such as which draw was scored) get a numbered directory.
+    number = 2
+    while run.manifest_path.exists():
+        run = Run(kind, date, (*name_parts, str(number)), settings)
+        number += 1
+    return run

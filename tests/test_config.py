@@ -47,6 +47,16 @@ class TestResolve:
         assert other.directory != first.directory
         assert other.date == "2026-08-22"
 
+    def test_settings_left_out_of_the_name_still_get_their_own_directory(self) -> None:
+        # Two draws scored the same day under one model: the name holds only the model.
+        first = resolve_run("scores", {"model": "a", "draw": "short"}, ("a",), date="2026-12-13")
+        first.save()
+        second = resolve_run("scores", {"model": "a", "draw": "long"}, ("a",), date="2026-12-13")
+        second.save()
+        assert second.directory != first.directory
+        again = resolve_run("scores", {"model": "a", "draw": "long"}, ("a",), date="2026-12-14")
+        assert again.directory == second.directory
+
     def test_the_manifest_records_every_setting(self) -> None:
         run = make({"model": "a", "window_size": 4096}, date="2026-08-22").save()
         record = json.loads(run.manifest_path.read_text())
