@@ -115,9 +115,10 @@ def selection(*, min_words: int = MIN_WORDS, max_words: int | None = MAX_WORDS) 
     superseded = drop_duplicates(passing)
     books.loc[superseded.index[superseded], "exclusion"] = DUPLICATE
     logger.info(
-        "%d novels of at least %d characters among %d books",
+        "%d novels of %d to %s words among %d books",
         int((books["exclusion"] == "").sum()),
         min_words,
+        max_words if max_words is not None else "any",
         len(books),
     )
     return books
