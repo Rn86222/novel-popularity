@@ -72,3 +72,16 @@ Wikidata で Gutenberg の番号（P2034）を持つ項目は 4,071件で、作�
 フィクションでないとされた本のうち、フィクションでも短いか作品集のものは、件名が `Christmas stories`・`Fairy tales`・`Legends` だった（フィクションの分野名の一覧にない）。題名の `and Other` だけで除かれた17冊は、長編4冊・作品集10冊・続編の各部3冊で、規則を外すか語を限るかのどちらでも正しくなるのは4冊なので、変えていない。韻文の件名を持つ33冊で、本文のうち行分けのある段落の割合は、韻文の Eugene Onegin で 0.0、散文の Galatea で 0.28 と分かれず、本文による判定には置き換えていない。
 
 作品の一部の規則は、`v. 1/5` の形の巻の表記を認識していなかった。選ばれていた本のうち36冊が分冊の1巻だった（Les Misérables, v. 1/5〜5/5、The Mysteries of London, v. 1/4〜4/4 など）。`v. N` を巻の表記に加え、`v. 1-2`・`v. 1, 2, 3, 4` は全巻とした。叢書の巻番号（`Le Cocu (Novels of Paul de Kock Volume XVIII)`、`Agincourt: A Romance The Works of G. P. R. James, Volume XX`）は、作品の題名の後にあるときだけ巻の表記とみなさないようにし、14冊が除かれなくなった。題名が叢書名で始まるもの（`The Works of Edgar Allan Poe — Volume 1`）はこれまでどおり除く。
+
+## 2026-12-13 目録の規則で除いた本の確認（サンプルの追加、選択 v6）
+
+前の節の確認では読んだ冊数が少なく、全体での見込みが定まらなかったので、選択 v6 で各規則だけで除かれた本から、すでに読んだ本を除いて無作為に追加した（フィクションでない260冊、作品集160冊、作品の一部100冊）。前の節と合わせた結果は次のとおり。全体での見込みは、読んだ中の割合を各規則だけで除かれた冊数に掛けたもの。
+
+| 規則 | その規則だけで除かれた冊数 | 読んだ冊数 | 条件を満たすのに除かれていた本 | 全体での見込み |
+|---|---|---|---|---|
+| フィクションでない | 19,089 | 300（ほかに LoC 分類 P から40） | 1（Lucy Raymond。件名にフィクションの印がない）。判断の分かれるもの3（Sonny: A Christmas Guest、The Defence of Duffer's Drift、The Story of the Red Cross as told to The Little Colonel） | 約60冊（判断の分かれるものを含めて約250冊） |
+| 作品集 | 3,279 | 200 | 6（件名 `Short stories` の単独の作品2：The Parson's Daughter of Oxney Colne、Main Street。題名 `Tales` の単独の作品2：The Tale of Turkey Proudfoot、The Tale of Jasper Jay。題名 `and Other` の2） | 約100冊 |
+| 作品の一部（v6） | 981 | 100 | 1（The Sylph, Volume I and II。全巻の版） | 約10冊 |
+| 韻文・戯曲 | 33 | 33 | 5 | 5冊 |
+
+作品集の規則では、ほかに週刊誌の号（Nick Carter Stories など7冊）が除かれていた。各号に長編が1つ入っているが、条件で雑誌の号は入れないと決めているので数えていない。誤って除かれていた本は、件名や題名からは作品集・フィクションでない本と区別できない種類だったので、規則は変えていない。
