@@ -314,6 +314,7 @@ def test_back_matter_without_a_heading_is_cut(tail: str) -> None:
     "last",
     [
         "\u201cEnd of the world!\u201d said he.",
+        "End of the story, he said, and then he walked away from the house slowly and sadly.",
         "He read about it in the press next morning.",
         "He left the house. by the river.",
     ],

@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Final, Protocol
 
 from lxml import etree
@@ -49,9 +50,19 @@ _BLOCKS: Final = frozenset(
         "address",
     }
 )
-_DROPPED_TAGS: Final = frozenset(
-    {"table", "img", "figure", "figcaption", "script", "style", "head", "title", "hr", "map"}
-)
+_DROPPED_TAGS: Final = {
+    "table": "table",
+    "img": "illustration",
+    "figure": "illustration",
+    "figcaption": "illustration",
+    "map": "illustration",
+    "hr": "rule",
+    "script": "markup",
+    "style": "markup",
+    "head": "markup",
+    "title": "markup",
+}
+"""Elements dropped whole, and the kind of text they are counted as in ``removed_chars``."""
 
 _NOISE_CLASS_PREFIXES: Final = {
     "page number": ("pagenum", "pageno", "page-num", "pgnum"),
@@ -103,7 +114,7 @@ _THE_END: Final = re.compile(r"^\W*(?:the\s+end|finis)\W*$", re.IGNORECASE)
 """``THE END``, ``[The End]``: the work has ended."""
 _END_OF: Final = re.compile(
     r"^\[?(?:the\s+)?end\s+of\s+(?!(?:the\s+)?(?:\w+\s+)?(?:volume|vol|book|part|chapter|letter|"
-    r"day|act|canto|section|series)\b)(?:[^\"\u201c\u201d\s]+\s*){1,10}\]?$",
+    r"day|act|canto|section|series)\b)(?:[^\"\u201c\u201d\s]+\s+){0,9}[^\"\u201c\u201d\s]+\s*\]?$",
     re.IGNORECASE,
 )
 """``End of THE MONASTERY.`` ends the work; ``END OF VOLUME IV.`` or ``The End of the First
@@ -252,9 +263,8 @@ def extract_body(document: str) -> Extraction:
     first = _first_chapter(sections)
     chaptered = first is not None
     if first is None:
-        run = _largest_run(sections)
-        opening = None if run is None else _opening_section(sections, *run)
-        if run is None or opening is None:
+        undivided = _undivided_work(sections)
+        if undivided is None:
             return Extraction(
                 (),
                 source_chars,
@@ -262,17 +272,14 @@ def extract_body(document: str) -> Extraction:
                 tuple(s.title for s in sections),
                 failure="no prose",
             )
-        sections[opening].paragraphs = _from_opening(sections[opening].paragraphs)
-        dropped_undivided = [s.title for s in sections[:opening]] + [
-            s.title for s in sections[run[1] :]
-        ]
-        sections = sections[opening : run[1]]
+        sections, dropped = undivided
         first = 0
-    elif chapter_number(sections[first].marker or "") == _UNMARKED_FIRST + 1:
-        first = _unmarked_first_chapter(sections, first)
+    else:
+        if chapter_number(sections[first].marker or "") == _UNMARKED_FIRST + 1:
+            first = _unmarked_first_chapter(sections, first)
+        dropped = [s.title for s in sections[:first]]
     last = max((i for i, s in enumerate(sections) if s.is_chapter), default=first)
     kept: list[Section] = []
-    dropped = [s.title for s in sections[:first]] if chaptered else dropped_undivided
     for index in range(first, len(sections)):
         section = sections[index]
         if index > last and (section.is_matter or (chaptered and section.is_byline)):
@@ -342,6 +349,17 @@ def _first_chapter(sections: list[Section]) -> int | None:
         if number is None or number <= _UNMARKED_FIRST + 1:
             return index
     return with_text[0] if with_text else None
+
+
+def _undivided_work(sections: list[Section]) -> tuple[list[Section], list[str]] | None:
+    """The sections of a work with no chapters, from its opening prose, and the titles dropped."""
+    run = _largest_run(sections)
+    opening = None if run is None else _opening_section(sections, *run)
+    if run is None or opening is None:
+        return None
+    sections[opening].paragraphs = _from_opening(sections[opening].paragraphs)
+    dropped = [s.title for s in sections[:opening]] + [s.title for s in sections[run[1] :]]
+    return sections[opening : run[1]], dropped
 
 
 def _largest_run(sections: list[Section]) -> tuple[int, int] | None:
@@ -487,10 +505,10 @@ def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[s
     undivided work is one chapter, so a note at its head or ``End of the First Day`` inside
     it must not end it); at a run of publisher's listings; then imprint lines at the end.
     """
-    starts = [sum(len(p) for p in paragraphs[:i]) for i in range(len(paragraphs))]
-    total = sum(len(p) for p in paragraphs)
+    starts = list(accumulate((len(p) for p in paragraphs), initial=0))
+    total = starts.pop()
     late = [start >= (1 - _TAIL_SHARE) * total for start in starts]
-    early_notes = [i for i, p in enumerate(paragraphs) if not late[i] and _AFTERWORD.search(p)]
+    early_notes = {i for i, p in enumerate(paragraphs) if not late[i] and _AFTERWORD.search(p)}
     end = next(
         (
             i
@@ -505,13 +523,13 @@ def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[s
         len(paragraphs),
     )
     removed["transcriber's note"] += sum(len(paragraphs[i]) for i in early_notes)
-    paragraphs = [p for i, p in enumerate(paragraphs) if i not in set(early_notes)]
+    paragraphs = [p for i, p in enumerate(paragraphs) if i not in early_notes]
     end -= sum(1 for i in early_notes if i < end)
     listing = [bool(_LISTING.search(p)) for p in paragraphs[:end]]
+    listings_from = list(accumulate(reversed(listing), initial=0))[::-1]
     for start in (i for i, is_listing in enumerate(listing) if is_listing):
-        tail = listing[start:]
-        dense = sum(tail[:_LISTING_WINDOW]) >= _MIN_LISTINGS
-        if dense and sum(tail) >= _LISTING_SHARE * len(tail):
+        dense = sum(listing[start : start + _LISTING_WINDOW]) >= _MIN_LISTINGS
+        if dense and listings_from[start] >= _LISTING_SHARE * (len(listing) - start):
             end = start
             while end > 0 and _is_label(paragraphs[end - 1]):
                 end -= 1
@@ -524,10 +542,6 @@ def _cut_trailing_matter(paragraphs: list[str], removed: Counter[str]) -> list[s
         end -= 1
     removed["trailing matter"] += sum(len(p) for p in paragraphs[end:])
     return paragraphs[:end]
-
-
-def _body(document: str) -> HtmlElement:
-    return _parse(document)[0]
 
 
 def _parse(document: str) -> tuple[HtmlElement, str]:
@@ -594,7 +608,7 @@ def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:
 def _noise_kind(element: HtmlElement) -> str | None:
     tag = element.tag
     if tag in _DROPPED_TAGS:
-        return "table" if tag == "table" else "illustration" if tag != "hr" else "rule"
+        return _DROPPED_TAGS[tag]
     classes = (element.get("class") or "").lower().split()
     for kind, prefixes in _NOISE_CLASS_PREFIXES.items():
         if kind == "table of contents" and tag in _LINKS:
@@ -617,7 +631,7 @@ _LIST_HEADING: Final = re.compile(
 """Matter that is a list of short lines, unlike a preface."""
 
 
-def _sections(body: HtmlElement, book_title: str = "") -> Iterator[Section]:
+def _sections(body: HtmlElement, book_title: str) -> Iterator[Section]:
     for section in _raw_sections(body, _title_key(book_title)):
         yield from _end_lists_at_prose(section)
 
@@ -628,11 +642,9 @@ def _title_key(text: str) -> str:
 
 def _end_lists_at_prose(section: Section) -> Iterator[Section]:
     """Split prose off a contents or illustrations section whose list was a dropped table."""
-    is_list = section.headings and all(
-        _LIST_HEADING.match(h.text) or not h.text for h in section.headings[:1]
-    )
-    long = [i for i, p in enumerate(section.paragraphs) if len(p.split()) >= _MIN_OPENING_WORDS]
-    if not is_list or not long:
+    is_list = bool(section.headings) and bool(_LIST_HEADING.match(section.headings[0].text))
+    has_prose = any(len(p.split()) >= _MIN_OPENING_WORDS for p in section.paragraphs)
+    if not (is_list and has_prose):
         yield section
         return
     prose = _from_opening(section.paragraphs)
@@ -641,7 +653,7 @@ def _end_lists_at_prose(section: Section) -> Iterator[Section]:
     yield Section(headings=[], paragraphs=prose)
 
 
-def _raw_sections(body: HtmlElement, title_key: str = "") -> Iterator[Section]:
+def _raw_sections(body: HtmlElement, title_key: str) -> Iterator[Section]:
     current = Section(headings=[])
     for kind, level, text in _blocks(body):
         if kind == "heading":
