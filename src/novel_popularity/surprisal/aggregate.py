@@ -49,34 +49,40 @@ def aggregate(
     pieces = [text[start:end] for start, end in offsets]
     blank = np.asarray([not piece.strip() for piece in pieces], dtype=bool)
     scored = ~np.isnan(surprisal)
+    owned = unit >= 0
+    values = np.where(scored, surprisal, 0.0).astype(np.float64)
 
-    rows = []
-    for index, (start, end) in enumerate(spans):
-        mine = unit == index
-        values = surprisal[mine & scored].astype(np.float64)
-        n_tokens = int(mine.sum())
-        n_scored = int(values.size)
-        total = float(values.sum())
-        n_chars = end - start
-        n_bytes = len(text[start:end].encode("utf-8"))
-        rows.append(
+    def per_unit(
+        mask: npt.NDArray[np.bool_], weights: npt.NDArray[np.float64] | None = None
+    ) -> npt.NDArray[np.float64]:
+        counts = np.bincount(
+            unit[mask], weights=None if weights is None else weights[mask], minlength=len(spans)
+        )
+        return counts.astype(np.float64)
+
+    n_tokens = per_unit(owned).astype(np.int64)
+    n_scored = per_unit(owned & scored).astype(np.int64)
+    total = per_unit(owned & scored, values)
+    blank_total = per_unit(owned & scored & blank, values)
+    starts = np.asarray([start for start, _ in spans], dtype=np.int64)
+    ends = np.asarray([end for _, end in spans], dtype=np.int64)
+    n_chars = ends - starts
+    n_bytes = np.asarray([len(text[a:b].encode("utf-8")) for a, b in spans], dtype=np.int64)
+    complete = n_scored == n_tokens
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return pd.DataFrame(
             {
-                "unit": index,
-                "start": start,
-                "end": end,
+                "unit": np.arange(len(spans)),
+                "start": starts,
+                "end": ends,
                 "n_tokens": n_tokens,
                 "n_scored": n_scored,
                 "n_chars": n_chars,
                 "n_bytes": n_bytes,
                 "surprisal_sum": total,
-                "blank_surprisal_sum": float(
-                    surprisal[mine & scored & blank].astype(np.float64).sum()
-                ),
-                "surprisal_per_token": total / n_scored if n_scored else math.nan,
-                "surprisal_per_char": total / n_chars if n_scored == n_tokens else math.nan,
-                "bits_per_byte": total / math.log(2) / n_bytes
-                if n_scored == n_tokens
-                else math.nan,
+                "blank_surprisal_sum": blank_total,
+                "surprisal_per_token": np.where(n_scored > 0, total / n_scored, np.nan),
+                "surprisal_per_char": np.where(complete, total / n_chars, np.nan),
+                "bits_per_byte": np.where(complete, total / math.log(2) / n_bytes, np.nan),
             }
         )
-    return pd.DataFrame(rows)
