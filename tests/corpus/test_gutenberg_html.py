@@ -510,3 +510,14 @@ def test_a_drop_capital_set_against_a_word_in_capitals_is_restored() -> None:
     assert paragraphs(f"<h2>CHAPTER I</h2>{inner}<h2>CHAPTER II</h2><p>On.</p>")[0] == (
         "MR. BENNET was there."
     )
+
+
+def test_a_title_page_and_a_sidenote_are_not_text() -> None:
+    # Collision Orbit (64746) puts the magazine's teaser on the title page; The Heads of Apex
+    # (29046) puts it in a sidenote.
+    body = (
+        '<div class="titlepage"><h1>The Novel</h1><h2>By A. Writer</h2>'
+        "<p>A girl, a spacer, an asteroid!</p></div>"
+        f'<div class="sidenote">Far under the sea-floor goes the hero.</div><p>{ENDING}</p>'
+    )
+    assert paragraphs(body) == [ENDING]

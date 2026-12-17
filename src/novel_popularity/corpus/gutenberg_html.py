@@ -30,7 +30,7 @@ from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v13"
+EXTRACTION_VERSION: Final = "html-body-v14"
 """Part of the preprocessing and corpus labels: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -76,6 +76,8 @@ _NOISE_CLASS_PREFIXES: Final = {
     "footnote": ("footnote", "fnanchor", "fn-", "fnote"),
     "transcriber's note": ("tnote", "transnote", "trans-note", "transcriber"),
     "table of contents": ("toc",),
+    "title page": ("titlepage",),
+    "sidenote": ("sidenote",),
 }
 """Classes the Distributed Proofreaders and Gutenberg stylesheets give to non-narrative text."""
 
@@ -172,6 +174,13 @@ class Heading:
     text: str
     contained: bool = False
     """The first heading of an element of class ``chapter``."""
+    title_page: bool = False
+    """A line of a ``class="titlepage"`` element: a title or a boundary, never a chapter's number
+    (a catalogue's ``PART FIRST`` would make it the last chapter, Kiana, 60066)."""
+
+    @property
+    def names_chapter(self) -> bool:
+        return not self.title_page
 
 
 @dataclass
@@ -195,7 +204,11 @@ class Section:
     def marker(self) -> str | None:
         """The first heading that names a chapter, if any."""
         named = next(
-            (h.text for h in self.headings if is_chapter_marker(h.text, plain_one=self.plain_one)),
+            (
+                h.text
+                for h in self.headings
+                if h.names_chapter and is_chapter_marker(h.text, plain_one=self.plain_one)
+            ),
             None,
         )
         if named is not None or not self.by_container or self.is_title:
@@ -476,6 +489,8 @@ _MAX_ENTRY_WORDS: Final = 200
 _ENTRY_RATIO: Final = 5
 """A contents entry may carry a synopsis (Mr. Durant of Salt Lake City, 56685), but its chapter
 is several times longer."""
+
+
 def _undivided_work(sections: list[Section]) -> tuple[list[Section], list[str]] | None:
     """The sections of a work with no chapters, from its opening prose, and the titles dropped."""
     run = _largest_run(sections)
@@ -801,6 +816,9 @@ def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:
         if kind in _WRAPPING_KINDS and _wraps_prose(element):
             _unwrap(element)
             continue
+        if kind in _HEADING_KINDS and element.tag not in _LINKS:
+            _make_headings(element)
+            continue
         if kind == "illustration" and element.tag not in _DROPPED_TAGS:
             # A chapter heading can sit inside an illustration's <div class="figcenter">.
             headings = [e for e in element.iterdescendants() if e.tag in _HEADINGS]
@@ -811,7 +829,29 @@ def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:
         element.drop_tree()
 
 
-_WRAPPING_KINDS: Final = frozenset({"table", "illustration"})
+_WRAPPING_KINDS: Final = frozenset({"table", "illustration", "title page", "sidenote"})
+_HEADING_KINDS: Final = frozenset({"title page"})
+"""Lines that are not text but still mark where things begin and end: a magazine's teaser, a
+title page, ``<p class="titlepage">THE END</p>``, a part's title. A sidenote is dropped instead:
+as a heading inside a chapter, a letter's address would divide it (The Day of His Youth, 33259)."""
+
+
+def _make_headings(element: HtmlElement) -> None:
+    """Read each paragraph of the element as a heading, which is not part of the text."""
+    blocks = [e for e in element.iter() if e.tag in _BLOCKS and e.tag != "div"] or [element]
+    for block in blocks:
+        text = _collapse(block.text_content())
+        # THE END stays a line of the last chapter, where it cuts off what follows (Kiana, 60066).
+        if block.tag not in _HEADINGS and not (_THE_END.match(text) or _END_OF.match(text)):
+            block.tag = _NOTE_HEADING
+            block.set(_TITLE_PAGE_ATTRIBUTE, "1")
+    if element.tag not in _HEADINGS and element.tag != _NOTE_HEADING:
+        element.tag = "div"
+
+
+_NOTE_HEADING: Final = "h6"
+_TITLE_PAGE: Final = "title-page heading"
+_TITLE_PAGE_ATTRIBUTE: Final = "data-title-page"
 _MIN_WRAPPED_WORDS: Final = 300
 """More than any caption or title page: the element holds the text itself."""
 _CELLS: Final = frozenset({"td", "th"})
@@ -932,6 +972,7 @@ def _raw_sections(body: HtmlElement, title_key: str) -> Iterator[Section]:
     _mark_container_headings(body)
     blocks = list(_blocks(body))
     headings = [(kind, text) for kind, _, text in blocks if kind in ("heading", _CONTAINED)]
+    # Title-page lines name no chapter; they are left out of the count of named chapters.
     plain_one = any(numbers_plain_titles(text) for _, text in headings)
     # Where no two headings name a chapter, the markup's own chapter elements divide the work.
     named = sum(1 for _, text in headings if is_chapter_marker(text, plain_one=plain_one))
@@ -955,7 +996,9 @@ def _raw_sections(body: HtmlElement, title_key: str) -> Iterator[Section]:
                 current = new_section()
             continue
         if kind != "paragraph":
-            heading = Heading(level, text, contained=kind == _CONTAINED)
+            heading = Heading(
+                level, text, contained=kind == _CONTAINED, title_page=kind == _TITLE_PAGE
+            )
             # A chapter, matter or title heading opens its own section even with no text since
             # the last heading: the contents list is often a table, which is dropped as noise,
             # and a dedication can sit right above the work's repeated title.
@@ -964,7 +1007,7 @@ def _raw_sections(body: HtmlElement, title_key: str) -> Iterator[Section]:
             is_title = _repeats_title(text, title_key) and not under_marker
             matter = _MATTER_HEADING.match(text) and not under_marker
             opens = (
-                is_chapter_marker(text, plain_one=plain_one)
+                (heading.names_chapter and is_chapter_marker(text, plain_one=plain_one))
                 or matter
                 or is_title
                 or (by_container and _opens_container_chapter(heading))
@@ -1009,7 +1052,13 @@ def _blocks(element: HtmlElement) -> Iterator[tuple[str, int, str]]:
             yield from flush()
             text = _join_spaced_letters(" ".join(_normalise(_inline_text(child)).split()))
             if text:
-                kind = _CONTAINED if child.get(_CONTAINED_ATTRIBUTE) else "heading"
+                kind = (
+                    _CONTAINED
+                    if child.get(_CONTAINED_ATTRIBUTE)
+                    else _TITLE_PAGE
+                    if child.get(_TITLE_PAGE_ATTRIBUTE)
+                    else "heading"
+                )
                 yield (kind, int(child.tag[1]), text)
         elif child.tag in _BLOCKS:
             yield from flush()
