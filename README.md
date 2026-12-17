@@ -46,6 +46,8 @@ rye run python scripts/fetch_gutenberg_html.py --all   # 選択の候補すべ�
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200
 rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文・段落・章ごとに集計
+rye run python scripts/audit_extraction.py   # 候補すべての本文の取り出しを記録し、選択のキャッシュを埋める
+rye run python scripts/carry_over_scores.py --from-scores outputs/scores/<run> --min-words <n> --max-words <n> --n-books <n>   # 本文が変わらない本の結果を新しい取り出しの版へ写す
 
 # Goodreads のダンプを取得する（人気の指標に使う場合）
 rye run python scripts/fetch_goodreads.py
