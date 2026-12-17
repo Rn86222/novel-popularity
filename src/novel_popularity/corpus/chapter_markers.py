@@ -102,7 +102,13 @@ _DESCRIPTION_IN_PARAGRAPH: Final = re.compile(
     rf"^{_PAGE_ANCHOR}{_DESCRIPTION}[.:]?\s*{_NUMBER}\s*(?:[.:\u2014\u2013-]|$)"
 )
 """``CHAPTER I.`` or ``CHAPTER I.—THE START``, not dialogue such as ``Chap I 'ad a row``."""
-_NARRATIVE_DIVISION: Final = re.compile(rf"^{_PAGE_ANCHOR}\W*(?i:prologue|epilogue|proem)\b")
+_NARRATIVE_DIVISION: Final = re.compile(
+    rf"^{_PAGE_ANCHOR}\W*(?i:(?:the\s+)?(?:prologue|epilogue|proem|prelude))\b"
+)
+_NARRATIVE_IN_PARAGRAPH: Final = re.compile(
+    rf"^{_PAGE_ANCHOR}\W*(?i:prologue|epilogue|proem|prelude)\W*$"
+)
+"""A paragraph is a heading only if it is the word alone: ``The prelude of a ballad`` is text."""
 """Not in Chapter Captor's rules; part of the narrative all the same."""
 _PLAIN_ONE: Final = re.compile(rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*I\s+\S")
 """``I THE START`` or the pronoun: ``I DEDICATE THIS BOOK``, ``"I DECIDED I WOULD"``."""
@@ -122,7 +128,9 @@ def is_chapter_marker(text: str, *, in_paragraph: bool = False, plain_one: bool 
     ``I`` and a word with nothing between is a number only if ``plain_one``.
     """
     stripped = " ".join(text.split())
-    if _NARRATIVE_DIVISION.match(stripped):
+    if in_paragraph and _NARRATIVE_IN_PARAGRAPH.match(stripped):
+        return True
+    if not in_paragraph and _NARRATIVE_DIVISION.match(stripped):
         return True
     if not plain_one and _PLAIN_ONE.match(stripped):
         return False
@@ -136,8 +144,8 @@ def is_chapter_marker(text: str, *, in_paragraph: bool = False, plain_one: bool 
 
 
 _DIVISION_WORD: Final = re.compile(
-    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*(?i:(chapter|chap|part|book|story|letter|volume|vol|case|"
-    r"prologue|epilogue|proem))\b"
+    rf"^{_PAGE_ANCHOR}{_PUNCTUATION}\s*(?i:(?:the\s+)?(chapter|chap|part|book|story|letter|volume|"
+    r"vol|case|prologue|epilogue|proem|prelude))\b"
 )
 
 

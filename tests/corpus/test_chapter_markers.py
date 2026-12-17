@@ -19,6 +19,7 @@ from novel_popularity.corpus.chapter_markers import chapter_number, is_chapter_m
         "II “Neva to See You!”",
         "Story 1—Chapter I.",
         "Prologue",
+        "THE PROLOGUE.",
     ],
 )
 def test_a_chapter_heading_is_recognised(text: str) -> None:
