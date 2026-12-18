@@ -28,6 +28,8 @@ class ScoringMetadata:
     torch_version: str
     preprocessing: str = "none"
     """Label of the preprocessing the text went through."""
+    batch_size: int = 1
+    """Windows per forward pass; changes values only by floating-point summation order."""
 
     def comparability_key(self) -> tuple[str, ...]:
         """Fields that must agree before two sequences may be pooled."""

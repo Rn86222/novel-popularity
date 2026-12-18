@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import torch
 
 from novel_popularity.surprisal import HFSurprisalScorer
 
@@ -43,3 +44,22 @@ def test_metadata_records_the_resolved_commit(scorer: HFSurprisalScorer) -> None
     assert len(metadata.revision) == 40
     assert metadata.window_size == WINDOW_SIZE
     assert metadata.context_prefix == CONTEXT_PREFIX
+
+
+def test_windows_scored_in_batches_match_one_at_a_time() -> None:
+    # In float32; bfloat16 kernels differ with the batch shape by up to 0.13 nats.
+    single, batched = (
+        HFSurprisalScorer(
+            MODEL,
+            window_size=WINDOW_SIZE,
+            context_prefix=CONTEXT_PREFIX,
+            batch_size=size,
+            dtype=torch.float32,
+            preprocessing="test",
+        )
+        for size in (1, 4)
+    )
+    text = (SENTENCE + " ") * 400
+    np.testing.assert_allclose(
+        batched.score(text).scored, single.score(text).scored, rtol=0, atol=1e-3
+    )

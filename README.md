@@ -73,3 +73,5 @@ outputs/        出力（git 管理外）
                   scores/<日付>_<モデル>_<窓>_<前処理>/
                   設定ごとに別ディレクトリ。manifest.json に設定一式が入る
 ```
+
+`/data/rn86/novel-popularity/outputs/scores/2026-08-22_qwen3-1.7b-base-ea980cb_w4096-c2048_sentences-sat-12l-sm-d70c72a/` は、Goodreads と照合できた Gutenberg 3,541冊を `Qwen/Qwen3-1.7B-Base` で計算したもので、今の選択とは選び方が違う。今後は使わないが、消さずに残してある。

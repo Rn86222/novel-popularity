@@ -23,6 +23,7 @@ PART: Final = "part of a work"
 NO_BODY: Final = "no body extracted"
 SEPARATE_WORKS: Final = "body holds separate works"
 TOO_SHORT: Final = "shorter than the minimum"
+TOO_LONG: Final = "longer than the maximum"
 DUPLICATE: Final = "another edition of a selected work"
 
 # Condition 2: prose fiction. LC's Subject Headings Manual H 1790 marks fiction by the
@@ -151,6 +152,8 @@ class BodyProfile:
     """What the extracted body says about a book; see ``gutenberg_html.extract_body``."""
 
     n_chars: int
+    n_words: int
+    """Whitespace-separated words: the unit fiction lengths are defined in."""
     failure: str | None
     restarts_under_new_title: int
     bylines_in_body: int
@@ -160,15 +163,19 @@ _MAX_BYLINES: Final = 1
 """One name can be the work's own title page; two are an anthology."""
 
 
-def body_exclusions(profile: BodyProfile, *, min_chars: int) -> list[str]:
+def body_exclusions(
+    profile: BodyProfile, *, min_words: int, max_words: int | None = None
+) -> list[str]:
     """Reasons the extracted body gives to leave a book out."""
     if profile.failure is not None:
         return [NO_BODY]
     reasons = []
     if profile.restarts_under_new_title or profile.bylines_in_body > _MAX_BYLINES:
         reasons.append(SEPARATE_WORKS)
-    if profile.n_chars < min_chars:
+    if profile.n_words < min_words:
         reasons.append(TOO_SHORT)
+    if max_words is not None and profile.n_words > max_words:
+        reasons.append(TOO_LONG)
     return reasons
 
 

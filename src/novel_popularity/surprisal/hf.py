@@ -20,7 +20,7 @@ from transformers import (
     PreTrainedTokenizerBase,
 )
 
-from .chunking import iter_windows
+from .chunking import Window, iter_windows
 from .types import ScoredDocument, ScoringMetadata
 
 logger = logging.getLogger(__name__)
@@ -47,10 +47,13 @@ class HFSurprisalScorer:
         dtype: torch.dtype = torch.bfloat16,
         window_size: int = DEFAULT_WINDOW_SIZE,
         context_prefix: int = DEFAULT_CONTEXT_PREFIX,
+        batch_size: int = 1,
         preprocessing: str,
     ) -> None:
         if context_prefix < 1:
             raise ValueError("context_prefix must be at least 1")
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
         if context_prefix >= window_size:
             raise ValueError(
                 f"context_prefix ({context_prefix}) must be smaller than "
@@ -62,6 +65,7 @@ class HFSurprisalScorer:
         self._dtype = dtype
         self.window_size = window_size
         self.context_prefix = context_prefix
+        self.batch_size = batch_size
 
         logger.info("loading %s at %s", model_id, self._resolved_revision)
         self._tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(
@@ -96,6 +100,7 @@ class HFSurprisalScorer:
             transformers_version=transformers.__version__,
             torch_version=torch.__version__,
             preprocessing=preprocessing,
+            batch_size=batch_size,
         )
 
     def tokenize(self, text: str) -> npt.NDArray[np.int32]:
@@ -109,16 +114,18 @@ class HFSurprisalScorer:
         surprisal = np.full(n_tokens, np.nan, dtype=np.float32)
 
         ids = torch.from_numpy(token_ids.astype(np.int64)).to(self._device)
-        for window in iter_windows(n_tokens, self.window_size, self.context_prefix):
-            window_ids = ids[window.start : window.end]
+        windows = list(iter_windows(n_tokens, self.window_size, self.context_prefix))
+        for batch in _same_length_batches(windows, self.batch_size):
+            batch_ids = torch.stack([ids[w.start : w.end] for w in batch])
             with torch.inference_mode():
-                logits = self._model(input_ids=window_ids.unsqueeze(0)).logits[0]
-            surprisal[window.score_start : window.score_end] = _gather_surprisal(
-                logits,
-                window_ids,
-                lo=window.score_start - window.start,
-                hi=window.score_end - window.start,
-            )
+                logits = self._model(input_ids=batch_ids).logits
+            for row, window in enumerate(batch):
+                surprisal[window.score_start : window.score_end] = _gather_surprisal(
+                    logits[row],
+                    batch_ids[row],
+                    lo=window.score_start - window.start,
+                    hi=window.score_end - window.start,
+                )
             del logits
 
         return ScoredDocument(
@@ -127,6 +134,23 @@ class HFSurprisalScorer:
             metadata=self.metadata,
             doc_id=doc_id,
         )
+
+
+def _same_length_batches(windows: list[Window], batch_size: int) -> Iterator[list[Window]]:
+    """Consecutive windows of one length, at most ``batch_size`` at a time: only the last
+    window of a document is shorter, so it goes alone."""
+    batch: list[Window] = []
+    for window in windows:
+        if batch and (len(batch) == batch_size or _length(window) != _length(batch[0])):
+            yield batch
+            batch = []
+        batch.append(window)
+    if batch:
+        yield batch
+
+
+def _length(window: Window) -> int:
+    return window.end - window.start
 
 
 def _gather_surprisal(

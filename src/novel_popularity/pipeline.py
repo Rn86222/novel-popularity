@@ -80,6 +80,7 @@ def scoring_run(metadata: ScoringMetadata, *, prose_slug: str, date: str) -> Run
         "dtype": metadata.dtype,
         "window_size": metadata.window_size,
         "context_prefix": metadata.context_prefix,
+        "batch_size": metadata.batch_size,
         "preprocessing": metadata.preprocessing,
         "prose_run": prose_slug,
     }
@@ -325,7 +326,7 @@ def units_dir(scores: Path) -> Path:
     return scores / "units"
 
 
-def aggregate_units(scores: Path, *, force: bool = False) -> int:
+def aggregate_units(scores: Path, *, force: bool = False, shard: int = 0, n_shards: int = 1) -> int:
     """Write one table per book of surprisal per sentence, paragraph and chapter."""
     from transformers import AutoTokenizer
 
@@ -341,7 +342,8 @@ def aggregate_units(scores: Path, *, force: bool = False) -> int:
     )
 
     written = 0
-    for path in tqdm(sorted(surprisal_dir_of(scores).glob("*.npz")), desc="units", unit="book"):
+    paths = sorted(surprisal_dir_of(scores).glob("*.npz"))[shard::n_shards]
+    for path in tqdm(paths, desc="units", unit="book"):
         target = destination / f"{path.stem}.parquet"
         if target.exists() and not force:
             continue

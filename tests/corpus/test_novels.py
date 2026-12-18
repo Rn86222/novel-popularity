@@ -11,6 +11,7 @@ from novel_popularity.corpus.novels import (
     NOT_FICTION,
     PART,
     SEPARATE_WORKS,
+    TOO_LONG,
     TOO_SHORT,
     VERSE_OR_DRAMA,
     BodyProfile,
@@ -123,7 +124,8 @@ def test_a_subtitle_after_a_semicolon_is_not_a_second_work(title: str) -> None:
 
 def profile(**overrides: object) -> BodyProfile:
     values: dict[str, object] = {
-        "n_chars": 100_000,
+        "n_chars": 400_000,
+        "n_words": 70_000,
         "failure": None,
         "restarts_under_new_title": 0,
         "bylines_in_body": 0,
@@ -139,12 +141,13 @@ def profile(**overrides: object) -> BodyProfile:
         ({"restarts_under_new_title": 1}, [SEPARATE_WORKS]),
         ({"bylines_in_body": 2}, [SEPARATE_WORKS]),
         ({"bylines_in_body": 1}, []),
-        ({"n_chars": 10}, [TOO_SHORT]),
+        ({"n_words": 10}, [TOO_SHORT]),
+        ({"n_words": 200_000}, [TOO_LONG]),
         ({"failure": "no prose"}, [NO_BODY]),
     ],
 )
 def test_the_body_rules(overrides: dict[str, object], expected: list[str]) -> None:
-    assert body_exclusions(profile(**overrides), min_chars=50_000) == expected
+    assert body_exclusions(profile(**overrides), min_words=40_000, max_words=100_000) == expected
 
 
 def test_only_the_longest_edition_of_a_work_is_kept() -> None:
