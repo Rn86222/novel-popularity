@@ -24,9 +24,6 @@ from .surprisal import (
 
 logger = logging.getLogger(__name__)
 
-MIN_CHAR_RETENTION = 0.5
-"""Below this share of characters kept, the preprocessing does not suit the text."""
-
 
 CORPUS_SEED = 20260817
 
@@ -195,7 +192,6 @@ def prepare_prose(
 
     texts = source.texts(pending)
     written = 0
-    starved: list[float] = []
     empty = 0
     for text_id in tqdm(pending, desc="preprocessing", unit="book"):
         raw = texts.get(text_id)
@@ -208,8 +204,6 @@ def prepare_prose(
             # Not written, so the next pass retries it and reports it again.
             empty += 1
             continue
-        if retention < MIN_CHAR_RETENTION:
-            starved.append(retention)
         StoredProse(
             text_id=text_id,
             label=preprocessor.label,
@@ -223,21 +217,12 @@ def prepare_prose(
         ).save(destination / f"{text_id}.json")
         written += 1
 
-    _report_retention(starved, empty, written, preprocessor.label)
+    _report_empty(empty, written, preprocessor.label)
     return written
 
 
-def _report_retention(starved: list[float], empty: int, written: int, label: str) -> None:
-    """Warn about books that lost too much text; raise if every book lost all of it."""
-    if starved:
-        logger.warning(
-            "%d of %d books keep less than %.0f%% of their characters as prose under "
-            "%r; they will be dropped at scoring",
-            len(starved),
-            written,
-            100 * MIN_CHAR_RETENTION,
-            label,
-        )
+def _report_empty(empty: int, written: int, label: str) -> None:
+    """Warn about books with no prose; raise if every book lost all of it."""
     if empty:
         logger.warning("%d books reduced to no prose at all under %r", empty, label)
     if empty and not written:
@@ -309,14 +294,6 @@ def _load_or_score(
             f"{prose_path} holds text preprocessed as {stored.label!r}, but the "
             f"scorer records {scorer.metadata.preprocessing!r}"
         )
-    if stored.retention < MIN_CHAR_RETENTION:
-        logger.warning(
-            "%d keeps only %.0f%% of its characters as prose; not scoring it",
-            stored.text_id,
-            100 * stored.retention,
-        )
-        return None
-
     document = scorer.score(stored.text, doc_id=str(stored.text_id))
     document.save(path)
     return document

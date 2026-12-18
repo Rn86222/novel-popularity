@@ -168,6 +168,10 @@ class TestInlineNoise:
         inner = "<p>He spoke. [Footnote: A note that quotes</p><p>a verse.] Then left.</p>"
         assert self.chapter(inner) == ["He spoke.", "Then left."]
 
+    def test_a_typed_note_in_braces_is_removed(self) -> None:
+        inner = "<p>He ran. {Illustration: Pa Kicked the Dog.} Then stopped.</p>"
+        assert self.chapter(inner) == ["He ran. Then stopped."]
+
     def test_brackets_left_by_a_lettered_anchor_are_removed(self) -> None:
         assert self.chapter('<p>"Oksunae!"[<a href="#A">A</a>]</p>') == ['"Oksunae!"']
 
@@ -452,3 +456,68 @@ def test_a_heading_linked_back_to_toc_keeps_its_number() -> None:
     # Heidi (20781): "XXI<a href="#toc">ToC</a>".
     body = "".join(f'<h2>{n}<a href="#toc">ToC</a></h2><p>Text.</p>' for n in ["I", "II"])
     assert titles(body) == ["I", "II"]
+
+
+def test_unnumbered_titles_in_chapter_elements_are_chapters() -> None:
+    # The Warlord of Mars (68): <div class="chapter"><h2>ON THE RIVER ISS</h2>.
+    body = "".join(
+        f'<div class="chapter"><h2>{t}</h2><p>{ENDING}</p></div>'
+        for t in ["ON THE RIVER", "THE TOWER"]
+    )
+    assert titles(body) == ["ON THE RIVER", "THE TOWER"]
+
+
+def test_a_heading_with_spaced_letters_is_read_as_a_word() -> None:
+    # Tristram Shandy (1079): "C H A P. I".
+    body = "".join(f"<h2>C H A P. {n}</h2><p>Text.</p>" for n in ["I", "II"])
+    assert titles(body) == ["CHAP. I", "CHAP. II"]
+
+
+def test_a_lone_bare_number_does_not_divide_an_undivided_work() -> None:
+    # The Purple Cloud (11229): a line "I." deep in an undivided narrative.
+    body = f"<p>{ENDING}</p><p>I.</p><p>{ENDING}</p>"
+    assert paragraphs(body) == [ENDING, ENDING]
+
+
+def test_a_table_that_lays_out_the_text_is_read() -> None:
+    # The Power and the Glory (10068): the whole book is in one table.
+    body = f"<table><tr><td><h2>CHAPTER I</h2><p>{ENDING * 8}</p></td></tr></table>"
+    assert paragraphs(body) == [ENDING * 8]
+
+
+def test_a_note_in_its_own_element_does_not_take_the_story_with_it() -> None:
+    # A Slave is a Slave (20726): <div><h4>Transcriber's Note</h4><p>...</p></div> then the story.
+    body = f"<div><h4>Transcriber's Note</h4><p>Produced from Analog.</p></div><p>{ENDING}</p>"
+    assert paragraphs(body) == [ENDING]
+
+
+def test_prose_above_the_first_chapter_element_is_kept() -> None:
+    # The Castlecourt Diamond Mystery (64934): the first statement is outside the chapter divs.
+    chapters = "".join(f'<div class="chapter"><h2>{t}</h2><p>{ENDING}</p></div>' for t in "AB")
+    assert paragraphs(f"<h2>CONTENTS</h2><p>{ENDING}</p>{chapters}") == [ENDING] * 3
+
+
+def test_a_contents_list_laid_out_as_headings_does_not_start_the_body() -> None:
+    # The Power and the Glory (10068): "I." over its title, ..., then CHAPTER I.
+    contents = "".join(f"<h3>{n}.</h3><p>A TITLE</p>" for n in ["I", "II", "III"])
+    chapters = "".join(f"<h2>CHAPTER {n}</h2><p>{ENDING}</p>" for n in ["I", "II", "III"])
+    assert paragraphs(contents + chapters) == [ENDING] * 3
+
+
+def test_a_drop_capital_set_against_a_word_in_capitals_is_restored() -> None:
+    # Pride and Prejudice (1342): <img alt="M"></span>R. BENNET was ...
+    inner = '<p><span><img alt="M" src="m.png"></span>R. BENNET was there.</p>'
+    assert paragraphs(f"<h2>CHAPTER I</h2>{inner}<h2>CHAPTER II</h2><p>On.</p>")[0] == (
+        "MR. BENNET was there."
+    )
+
+
+def test_a_title_page_and_a_sidenote_are_not_text() -> None:
+    # Collision Orbit (64746) puts the magazine's teaser on the title page; The Heads of Apex
+    # (29046) puts it in a sidenote.
+    body = (
+        '<div class="titlepage"><h1>The Novel</h1><h2>By A. Writer</h2>'
+        "<p>A girl, a spacer, an asteroid!</p></div>"
+        f'<div class="sidenote">Far under the sea-floor goes the hero.</div><p>{ENDING}</p>'
+    )
+    assert paragraphs(body) == [ENDING]

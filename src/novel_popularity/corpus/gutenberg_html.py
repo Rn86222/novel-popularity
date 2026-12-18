@@ -30,7 +30,7 @@ from .sentences import SaTSegmenter, segmentation_label
 
 logger = logging.getLogger(__name__)
 
-EXTRACTION_VERSION: Final = "html-body-v12"
+EXTRACTION_VERSION: Final = "html-body-v14"
 """Part of the preprocessing and corpus labels: bump it whenever a rule below changes the output."""
 
 _HEADINGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
@@ -76,6 +76,8 @@ _NOISE_CLASS_PREFIXES: Final = {
     "footnote": ("footnote", "fnanchor", "fn-", "fnote"),
     "transcriber's note": ("tnote", "transnote", "trans-note", "transcriber"),
     "table of contents": ("toc",),
+    "title page": ("titlepage",),
+    "sidenote": ("sidenote",),
 }
 """Classes the Distributed Proofreaders and Gutenberg stylesheets give to non-narrative text."""
 
@@ -113,8 +115,9 @@ _BYLINE: Final = re.compile(r"^(?i:by)\s+(?!(?i:the|a|an)\b)[A-Z]")
 
 
 _NOTE_OPENING: Final = re.compile(
-    r"\[\s*(footnote|illustration|transcriber|sidenote)\b", re.IGNORECASE
+    r"([\[{])\s*(footnote|illustration|transcriber|sidenote)\b", re.IGNORECASE
 )
+_CLOSING: Final = {"[": "]", "{": "}"}
 _NOTE_KINDS: Final = {
     "foot": "footnote",
     "illu": "illustration",
@@ -169,6 +172,15 @@ _MIN_UNIT_WORDS: Final = 5
 class Heading:
     level: int
     text: str
+    contained: bool = False
+    """The first heading of an element of class ``chapter``."""
+    title_page: bool = False
+    """A line of a ``class="titlepage"`` element: a title or a boundary, never a chapter's number
+    (a catalogue's ``PART FIRST`` would make it the last chapter, Kiana, 60066)."""
+
+    @property
+    def names_chapter(self) -> bool:
+        return not self.title_page
 
 
 @dataclass
@@ -183,14 +195,42 @@ class Section:
     """Opened by a heading that repeats the book's title, where the work itself begins."""
     plain_one: bool = True
     """Whether ``I THE START`` names chapter I in this book; see ``numbers_plain_titles``."""
+    by_container: bool = False
+    """Whether this book's chapters are its ``class="chapter"`` elements; see ``_raw_sections``."""
+    under_matter: bool = False
+    """Numbered like a chapter, but a part of the notes or introduction above it."""
 
     @property
     def marker(self) -> str | None:
         """The first heading that names a chapter, if any."""
-        return next(
-            (h.text for h in self.headings if is_chapter_marker(h.text, plain_one=self.plain_one)),
+        named = next(
+            (
+                h.text
+                for h in self.headings
+                if h.names_chapter and is_chapter_marker(h.text, plain_one=self.plain_one)
+            ),
             None,
         )
+        if named is not None or not self.by_container or self.is_title:
+            return named
+        return next((h.text for h in self.headings if _opens_container_chapter(h)), None)
+
+    @property
+    def named_marker(self) -> str | None:
+        """The marker if its text names a chapter; not a title taken from a chapter element."""
+        marker = self.marker
+        if marker is None or not is_chapter_marker(marker, plain_one=self.plain_one):
+            return None
+        return marker
+
+    @property
+    def number(self) -> int | None:
+        return None if self.named_marker is None else chapter_number(self.named_marker)
+
+    @property
+    def division(self) -> str | None:
+        """``chapter``, ``book``, ``story``; not read from a title like ``STORY OF THE DOOR``."""
+        return None if self.named_marker is None else division(self.named_marker)
 
     @property
     def opens_nothing(self) -> bool:
@@ -252,6 +292,9 @@ class Extraction:
     """Distinct authors named by headings such as ``By Jack London`` within the body."""
     chaptered: bool = True
     """False when no heading names a chapter: the body is then one undivided run of text."""
+    dropped_prose_words: int = 0
+    """Words of prose left out under headings that are not front or back matter: another work
+    in the file, or part of this one the rules did not recognise."""
 
     @property
     def restarts_under_new_title(self) -> int:
@@ -283,6 +326,7 @@ def extract_body(document: str) -> Extraction:
     _drop_noise(body, removed)
 
     sections = list(_sections(body, book_title))
+    every_section = list(sections)
     _mark_chapters(sections)
     first = _first_chapter(sections)
     chaptered = first is not None
@@ -299,8 +343,11 @@ def extract_body(document: str) -> Extraction:
         sections, dropped = undivided
         first = 0
     else:
-        if chapter_number(sections[first].marker or "") == _UNMARKED_FIRST + 1:
+        if sections[first].number == _UNMARKED_FIRST + 1:
             first = _unmarked_first_chapter(sections, first)
+        elif sections[first].by_container:
+            first = _prose_before(sections, first)
+
         dropped = [s.title for s in sections[:first]]
     last = max((i for i, s in enumerate(sections) if s.is_chapter), default=first)
     kept: list[Section] = []
@@ -320,12 +367,17 @@ def extract_body(document: str) -> Extraction:
     for section in kept:
         if (chaptered and section.is_chapter) or not chapters:
             chapters.append((section.title if chaptered else "", []))
-            marker = section.marker or section.title
-            kind = division(marker) or "number"
+            kind = section.division or "number"
             previous = markers[-1].kind if markers else None
             within = previous if previous is not None and previous != kind else None
             markers.append(
-                ChapterMarker(marker, chapter_number(marker), division(marker), titled, within)
+                ChapterMarker(
+                    section.marker or section.title,
+                    section.number,
+                    section.division,
+                    titled,
+                    within,
+                )
             )
             titled = False
         elif section.headings and not section.paragraphs and not section.opens_nothing:
@@ -338,6 +390,7 @@ def extract_body(document: str) -> Extraction:
         chapters[-1] = (title, _cut_trailing_matter(paragraphs, removed, chaptered=chaptered))
 
     nonempty = [i for i, (_, paragraphs) in enumerate(chapters) if paragraphs]
+    kept_ids = {id(s) for s in kept}
     return Extraction(
         chapters=tuple((chapters[i][0], tuple(chapters[i][1])) for i in nonempty),
         source_chars=source_chars,
@@ -348,6 +401,13 @@ def extract_body(document: str) -> Extraction:
             {_name_key(h.text) for s in kept for h in s.headings if _BYLINE.match(h.text)}
         ),
         chaptered=chaptered,
+        dropped_prose_words=sum(
+            len(p.split())
+            for s in every_section
+            if id(s) not in kept_ids and not (s.is_matter or s.under_matter)
+            for p in s.paragraphs
+            if len(p.split()) >= _MIN_OPENING_WORDS
+        ),
     )
 
 
@@ -367,14 +427,68 @@ def _first_chapter(sections: list[Section]) -> int | None:
     A contents list written as chapter headings has no text under each entry, and a
     sequel's teaser (``Chapter XXXII``) or a series number (``Book VI``) cannot begin one.
     """
-    if not any(s.is_chapter and division(s.marker or "") not in _NARRATIVE for s in sections):
+    if not any(s.is_chapter and s.division not in _NARRATIVE for s in sections):
         return None  # A prologue or epilogue alone does not divide a work into chapters.
-    with_text = [i for i, s in enumerate(sections) if s.is_chapter and s.paragraphs]
+    numbers = [s.number for s in sections]
+    contents = _contents_entries(sections, numbers)
+    with_text = [
+        i for i, s in enumerate(sections) if s.is_chapter and s.paragraphs and i not in contents
+    ]
     for index in with_text:
-        number = chapter_number(sections[index].marker or "")
+        number = numbers[index]
         if number is None or number <= _UNMARKED_FIRST + 1:
             return index
     return with_text[0] if with_text else None
+
+
+def _contents_entries(sections: list[Section], numbers: list[int | None]) -> set[int]:
+    """Runs of short entries whose chapters all come again further on, many times longer:
+    a contents list laid out as headings and text (The Power and the Glory, 10068).
+
+    ``PART I`` and ``PART II`` over their titles, with chapters ``I`` and ``II`` under them, are
+    not a list (Delusion and Dream, 44917).
+    """
+    chapters = [i for i, s in enumerate(sections) if s.is_chapter]
+    # A chapter runs to the next one: Possessed (22152) puts only "Top" under each CHAPTER
+    # heading and the text under the title heading after it.
+    ends = [*chapters[1:], len(sections)]
+    words = {
+        i: sum(len(p.split()) for s in sections[i:end] for p in s.paragraphs)
+        for i, end in zip(chapters, ends, strict=True)
+    }
+    # The longest chapter after each position for each number, gathered from the end.
+    longest_later: dict[int, int] = {}
+    listed: dict[int, bool] = {}
+    for i in reversed(chapters):
+        number = numbers[i]
+        listed[i] = (
+            number is not None
+            and 0 < words[i] < _MAX_ENTRY_WORDS
+            and longest_later.get(number, 0) >= _ENTRY_RATIO * words[i]
+        )
+        if number is not None:
+            longest_later[number] = max(longest_later.get(number, 0), words[i])
+    entries: set[int] = set()
+    run: list[int] = []
+    for i in chapters:
+        if listed[i]:
+            run.append(i)
+            continue
+        if len(run) >= _MIN_CONTENTS_ENTRIES:
+            entries.update(run)
+        run = []
+    if len(run) >= _MIN_CONTENTS_ENTRIES:
+        entries.update(run)
+    return entries
+
+
+_MIN_CONTENTS_ENTRIES: Final = 3
+
+
+_MAX_ENTRY_WORDS: Final = 200
+_ENTRY_RATIO: Final = 5
+"""A contents entry may carry a synopsis (Mr. Durant of Salt Lake City, 56685), but its chapter
+is several times longer."""
 
 
 def _undivided_work(sections: list[Section]) -> tuple[list[Section], list[str]] | None:
@@ -442,6 +556,25 @@ def _unmarked_first_chapter(sections: list[Section], second: int) -> int:
     return second
 
 
+def _prose_before(sections: list[Section], first: int) -> int:
+    """The earliest section of prose above the first chapter element, below any matter heading.
+
+    Not every file puts its opening in a ``class="chapter"`` element: The Castlecourt Diamond
+    Mystery (64934) leaves its first statement out of one.
+    """
+    start = first
+    for index in range(first - 1, -1, -1):
+        section = sections[index]
+        if section.is_matter:
+            break
+        if any(len(p.split()) >= _MIN_OPENING_WORDS for p in section.paragraphs):
+            start = index
+    if start != first:
+        sections[start].paragraphs = _from_opening(sections[start].paragraphs)
+        sections[start].is_chapter = True
+    return start
+
+
 def _mark_chapters(sections: list[Section]) -> None:
     """Accept a bare-number marker only where it starts or continues a numbered run.
 
@@ -451,6 +584,10 @@ def _mark_chapters(sections: list[Section]) -> None:
     """
     previous: int | None = None
     began = in_notes = after_division = False
+    # A lone ``I`` with no other marker is a line of the text: ``I.`` in The Purple Cloud. A lone
+    # ``II`` follows an unmarked first part.
+    markers = [s.marker for s in sections if s.marker is not None]
+    lone = len(markers) < _MIN_CHAPTERS
     for section in sections:
         marker = section.marker
         if marker is None:
@@ -458,10 +595,11 @@ def _mark_chapters(sections: list[Section]) -> None:
                 began and section.is_matter and bool(_NOTES_HEADING.match(section.title))
             )
             continue
-        number = chapter_number(marker)
-        described = has_description(marker)
+        number = section.number
+        described = section.named_marker is not None and has_description(marker)
         fits = described or (
             not in_notes
+            and not (lone and number == 1)
             and (
                 number is None
                 or number == 1
@@ -472,17 +610,18 @@ def _mark_chapters(sections: list[Section]) -> None:
                 )
             )
         )
+        section.under_matter = in_notes and not fits
         if fits:
             section.is_chapter = True
             began = began or bool(section.paragraphs)
             in_notes = in_notes and not described
-            after_division = division(marker) in _ABOVE_CHAPTER
+            after_division = section.division in _ABOVE_CHAPTER
             if number is not None and not after_division:
                 previous = number
 
 
 _ABOVE_CHAPTER: Final = frozenset({"book", "part", "volume"})
-_NARRATIVE: Final = frozenset({"prologue", "epilogue", "proem"})
+_NARRATIVE: Final = frozenset({"prologue", "epilogue", "proem", "prelude"})
 """Divisions whose numbers run apart from their chapters': ``BOOK II`` then ``VII``, or ``II``
 when the division's heading opens chapter I."""
 
@@ -497,43 +636,47 @@ def _tidy_lines(text: str) -> str:
 
 
 def _strip_notes(paragraphs: list[str], removed: Counter[str]) -> list[str]:
-    """Remove bracketed notes typed into the text, which may run over several paragraphs."""
+    """Remove bracketed notes typed into the text, which may run over several paragraphs.
+
+    A note whose bracket is never closed is left in place rather than taking the rest with it.
+    """
+    text = _PARAGRAPH_BREAK.join(paragraphs)
+    pieces: list[str] = []
+    cursor = 0
+    for opening in _NOTE_OPENING.finditer(text):
+        if opening.start() < cursor:
+            continue
+        close = _closing_bracket(text, opening.end(), opening.group(1))
+        if close is None:
+            continue
+        note = text[opening.start() : close + 1]
+        breaks = note.count(_PARAGRAPH_BREAK)
+        removed[_NOTE_KINDS[opening.group(2).lower()[:4]]] += len(note) - breaks
+        pieces.append(text[cursor : opening.start()] + _PARAGRAPH_BREAK * breaks)
+        cursor = close + 1
+    pieces.append(text[cursor:])
     kept: list[str] = []
-    kind: str | None = None
-    depth = 0
-    for paragraph in paragraphs:
-        pieces: list[str] = []
-        cursor = 0
-        while cursor < len(paragraph):
-            if kind is None:
-                opening = _NOTE_OPENING.search(paragraph, cursor)
-                if opening is None:
-                    pieces.append(paragraph[cursor:])
-                    break
-                pieces.append(paragraph[cursor : opening.start()])
-                kind = _NOTE_KINDS[opening.group(1).lower()[:4]]
-                depth = 1
-                cursor = start = opening.end()
-                removed[kind] += opening.end() - opening.start()
-            else:
-                start = cursor
-            for index in range(cursor, len(paragraph)):
-                depth += {"[": 1, "]": -1}.get(paragraph[index], 0)
-                if depth == 0:
-                    removed[kind] += index + 1 - start
-                    cursor = index + 1
-                    kind = None
-                    break
-            else:
-                removed[kind] += len(paragraph) - start
-                cursor = len(paragraph)
-        text = _EMPTY_BRACKETS.sub("", "".join(pieces))
-        text = _tidy_lines(text)
-        if _NAVIGATION.match(text):
-            removed["navigation"] += len(text)
-        elif any(ch.isalnum() for ch in text):
-            kept.append(text)
+    for paragraph in "".join(pieces).split(_PARAGRAPH_BREAK):
+        tidy = _tidy_lines(_EMPTY_BRACKETS.sub("", paragraph))
+        if _NAVIGATION.match(tidy):
+            removed["navigation"] += len(tidy)
+        elif any(ch.isalnum() for ch in tidy):
+            kept.append(tidy)
     return kept
+
+
+_PARAGRAPH_BREAK: Final = "\x00"
+
+
+def _closing_bracket(text: str, start: int, opener: str) -> int | None:
+    """Where the bracket opened just before ``start`` closes, if it does."""
+    depth = 1
+    closer = _CLOSING[opener]
+    for index in range(start, len(text)):
+        depth += {opener: 1, closer: -1}.get(text[index], 0)
+        if depth == 0:
+            return index
+    return None
 
 
 def _is_label(line: str) -> bool:
@@ -627,8 +770,9 @@ def _parse(document: str) -> tuple[HtmlElement, str]:
 def _restore_drop_capitals(body: HtmlElement) -> None:
     """Put back the first letter of a paragraph that an image shows as a drop capital.
 
-    ``<img alt="T">`` followed by ``here was once`` reads ``There was once``; the image
-    itself is then dropped as an illustration.
+    ``<img alt="T">`` followed by ``here was once`` reads ``There was once``, and followed
+    directly by ``R. BENNET`` reads ``MR. BENNET``; the image itself is then dropped as an
+    illustration.
     """
     for image in body.iter("img"):
         letter = (image.get("alt") or "").strip()
@@ -639,7 +783,7 @@ def _restore_drop_capitals(body: HtmlElement) -> None:
             continue
         text = following[0]
         # lxml returns text nodes as str subclasses that know their element.
-        if not isinstance(text, etree._ElementUnicodeResult) or not text.lstrip()[:1].islower():
+        if not isinstance(text, etree._ElementUnicodeResult) or not _continues_word(text):
             continue
         holder = text.getparent()
         if holder is None:
@@ -651,12 +795,29 @@ def _restore_drop_capitals(body: HtmlElement) -> None:
             holder.text = restored
 
 
+_CAPITALS_RUN: Final = re.compile(r"[A-Z]+\b")
+
+
+def _continues_word(text: str) -> bool:
+    """``here was once`` after a drop capital, or ``R. BENNET`` set right against it."""
+    stripped = text.lstrip()
+    if stripped[:1].islower():
+        return True
+    return text[:1].isupper() and bool(_CAPITALS_RUN.match(text))
+
+
 def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:
     for element in list(body.iter()):
         if not isinstance(element.tag, str) or element.getparent() is None:
             continue
         kind = _noise_kind(element)
         if kind is None:
+            continue
+        if kind in _WRAPPING_KINDS and _wraps_prose(element):
+            _unwrap(element)
+            continue
+        if kind in _HEADING_KINDS and element.tag not in _LINKS:
+            _make_headings(element)
             continue
         if kind == "illustration" and element.tag not in _DROPPED_TAGS:
             # A chapter heading can sit inside an illustration's <div class="figcenter">.
@@ -666,6 +827,67 @@ def _drop_noise(body: HtmlElement, removed: Counter[str]) -> None:
                 element.addprevious(heading)
         removed[kind] += len(_collapse(element.text_content()))
         element.drop_tree()
+
+
+_WRAPPING_KINDS: Final = frozenset({"table", "illustration", "title page", "sidenote"})
+_HEADING_KINDS: Final = frozenset({"title page"})
+"""Lines that are not text but still mark where things begin and end: a magazine's teaser, a
+title page, ``<p class="titlepage">THE END</p>``, a part's title. A sidenote is dropped instead:
+as a heading inside a chapter, a letter's address would divide it (The Day of His Youth, 33259)."""
+
+
+def _make_headings(element: HtmlElement) -> None:
+    """Read each paragraph of the element as a heading, which is not part of the text."""
+    blocks = [e for e in element.iter() if e.tag in _BLOCKS and e.tag != "div"] or [element]
+    for block in blocks:
+        text = _collapse(block.text_content())
+        # THE END stays a line of the last chapter, where it cuts off what follows (Kiana, 60066).
+        if block.tag not in _HEADINGS and not (_THE_END.match(text) or _END_OF.match(text)):
+            block.tag = _NOTE_HEADING
+            block.set(_TITLE_PAGE_ATTRIBUTE, "1")
+    if element.tag not in _HEADINGS and element.tag != _NOTE_HEADING:
+        element.tag = "div"
+
+
+_NOTE_HEADING: Final = "h6"
+_TITLE_PAGE: Final = "title-page heading"
+_TITLE_PAGE_ATTRIBUTE: Final = "data-title-page"
+_MIN_WRAPPED_WORDS: Final = 300
+"""More than any caption or title page: the element holds the text itself."""
+_CELLS: Final = frozenset({"td", "th"})
+_TABLE_PARTS: Final = frozenset({"table", "thead", "tbody", "tfoot", "tr", "col", "colgroup"})
+
+
+def _wraps_prose(element: HtmlElement) -> bool:
+    """Whether a table or figure element holds the text itself.
+
+    Old files lay out a whole book, headings and all, in one table; an unclosed
+    ``<div class="figcenter">`` holds the chapters after it.
+    """
+    if element.tag in _DROPPED_TAGS and element.tag != "table":
+        return False
+    if element.tag != "table":
+        return len(element.text_content().split()) >= _MIN_WRAPPED_WORDS
+    # A poem or letter set in a table has no headings; a contents table has short cells.
+    return any(e.tag in _HEADINGS for e in element.iter()) and any(
+        len(c.text_content().split()) >= _MIN_WRAPPED_WORDS for c in element.iter(*_CELLS)
+    )
+
+
+def _unwrap(element: HtmlElement) -> None:
+    """Keep the element's text; a table's cells become blocks and its other parts go."""
+    if element.tag != "table":
+        return
+    # A table nested in the layout, such as the contents, is left to be dropped on its own.
+    own = [p for p in element.iter() if next(p.iterancestors("table"), element) is element]
+    for part in own:
+        if part.tag in _CELLS:
+            part.tag = "div"
+            part.attrib.clear()
+        elif part.tag in _TABLE_PARTS and part.tag != "table":
+            part.drop_tag()
+    element.tag = "div"
+    element.attrib.clear()
 
 
 def _noise_kind(element: HtmlElement) -> str | None:
@@ -697,6 +919,10 @@ def _is_heading_text(element: HtmlElement) -> bool:
     return not any(ch.isalnum() for ch in rest)
 
 
+def _opens_container_chapter(heading: Heading) -> bool:
+    return heading.contained and not _MATTER_HEADING.match(heading.text)
+
+
 _LIST_HEADING: Final = re.compile(
     r"^(?:(?:table of )?contents|list of|illustrations)\b", re.IGNORECASE
 )
@@ -722,15 +948,57 @@ def _end_lists_at_prose(section: Section) -> Iterator[Section]:
     prose = _from_opening(section.paragraphs)
     cut = len(section.paragraphs) - len(prose)
     yield dataclasses.replace(section, paragraphs=section.paragraphs[:cut])
-    yield Section(headings=[], paragraphs=prose, plain_one=section.plain_one)
+    yield dataclasses.replace(section, headings=[], paragraphs=prose, is_title=False)
+
+
+_FRONT_MATTER: Final = re.compile(
+    r"^\W*(?:transcriber|acknowledg|preface|foreword|introduct|dedicat|"
+    r"(?:author'?s |editor'?s |translator'?s )notes?\b)",
+    re.IGNORECASE,
+)
+"""Matter that stands before a work and can end with its element; ``THE END`` and a catalogue
+after it cannot, or the catalogue would be left as text."""
+
+
+def _is_front_matter(section: Section) -> bool:
+    return any(_FRONT_MATTER.match(h.text) for h in section.headings)
+
+
+_MIN_CHAPTERS: Final = 2
+"""One heading does not divide a work."""
 
 
 def _raw_sections(body: HtmlElement, title_key: str) -> Iterator[Section]:
+    _mark_container_headings(body)
     blocks = list(_blocks(body))
-    plain_one = any(kind == "heading" and numbers_plain_titles(text) for kind, _, text in blocks)
-    current = Section(headings=[], plain_one=plain_one)
+    headings = [(kind, text) for kind, _, text in blocks if kind in ("heading", _CONTAINED)]
+    # Title-page lines name no chapter; they are left out of the count of named chapters.
+    plain_one = any(numbers_plain_titles(text) for _, text in headings)
+    # Where no two headings name a chapter, the markup's own chapter elements divide the work.
+    named = sum(1 for _, text in headings if is_chapter_marker(text, plain_one=plain_one))
+    contained = sum(
+        1
+        for kind, text in headings
+        if kind == _CONTAINED and _opens_container_chapter(Heading(0, text, contained=True))
+    )
+    by_container = named < _MIN_CHAPTERS <= contained
+
+    def new_section() -> Section:
+        return Section(headings=[], plain_one=plain_one, by_container=by_container)
+
+    current = new_section()
     for kind, level, text in blocks:
-        if kind == "heading":
+        if kind == _CLOSE:
+            # Front matter in its own element ends with it: a transcriber's note in a <div>
+            # followed by a story with no heading of its own.
+            if current.is_matter and current.paragraphs and _is_front_matter(current):
+                yield current
+                current = new_section()
+            continue
+        if kind != "paragraph":
+            heading = Heading(
+                level, text, contained=kind == _CONTAINED, title_page=kind == _TITLE_PAGE
+            )
             # A chapter, matter or title heading opens its own section even with no text since
             # the last heading: the contents list is often a table, which is dropped as noise,
             # and a dedication can sit right above the work's repeated title.
@@ -738,12 +1006,17 @@ def _raw_sections(body: HtmlElement, title_key: str) -> Iterator[Section]:
             under_marker = current.marker is not None and not current.paragraphs
             is_title = _repeats_title(text, title_key) and not under_marker
             matter = _MATTER_HEADING.match(text) and not under_marker
-            opens = is_chapter_marker(text, plain_one=plain_one) or matter or is_title
+            opens = (
+                (heading.names_chapter and is_chapter_marker(text, plain_one=plain_one))
+                or matter
+                or is_title
+                or (by_container and _opens_container_chapter(heading))
+            )
             if current.paragraphs or (opens and current.headings):
                 yield current
-                current = Section(headings=[], plain_one=plain_one)
+                current = new_section()
             current.is_title = current.is_title or is_title
-            current.headings.append(Heading(level, text))
+            current.headings.append(heading)
         else:
             current.paragraphs.append(text)
     yield current
@@ -777,23 +1050,60 @@ def _blocks(element: HtmlElement) -> Iterator[tuple[str, int, str]]:
             continue
         if child.tag in _HEADINGS:
             yield from flush()
-            text = " ".join(_normalise(_inline_text(child)).split())
+            text = _join_spaced_letters(" ".join(_normalise(_inline_text(child)).split()))
             if text:
-                yield ("heading", int(child.tag[1]), text)
+                kind = (
+                    _CONTAINED
+                    if child.get(_CONTAINED_ATTRIBUTE)
+                    else _TITLE_PAGE
+                    if child.get(_TITLE_PAGE_ATTRIBUTE)
+                    else "heading"
+                )
+                yield (kind, int(child.tag[1]), text)
         elif child.tag in _BLOCKS:
             yield from flush()
             classes = (child.get("class") or "").lower()
             text = " ".join(_normalise(_inline_text(child)).split())
-            if _is_paragraph_heading(text, classes):
+            if _is_paragraph_heading(_join_spaced_letters(text), classes):
+                text = _join_spaced_letters(text)
                 yield ("heading", _PARAGRAPH_HEADING_LEVEL, text)
             elif "stanza" in classes:
                 yield from _stanza(child)
             else:
-                yield from _blocks(child)
+                inner = list(_blocks(child))
+                yield from inner
+                if any(k != "paragraph" for k, _, _ in inner):
+                    yield (_CLOSE, 0, "")
         else:
             buffer.append(_LINE_BREAK if child.tag == "br" else _inline_text(child))
         buffer.append(child.tail or "")
     yield from flush()
+
+
+_CONTAINED: Final = "contained heading"
+_CLOSE: Final = "close"
+"""The end of a block element that held a heading."""
+_CONTAINED_ATTRIBUTE: Final = "data-chapter-heading"
+
+
+def _mark_container_headings(body: HtmlElement) -> None:
+    """Mark the first heading of each ``<div class="chapter">`` and the like."""
+    for element in body.iter():
+        if not isinstance(element.tag, str):
+            continue
+        if "chapter" not in (element.get("class") or "").lower().split():
+            continue
+        heading = next((e for e in element.iterdescendants() if e.tag in _HEADINGS), None)
+        if heading is not None:
+            heading.set(_CONTAINED_ATTRIBUTE, "1")
+
+
+_SPACED_LETTERS: Final = re.compile(r"(?<![^\W\d_])(?:[A-Za-z] ){2,}[A-Za-z](?![^\W\d_])")
+"""``C H A P. I``: a word set with a space between its letters."""
+
+
+def _join_spaced_letters(text: str) -> str:
+    return _SPACED_LETTERS.sub(lambda m: m.group().replace(" ", ""), text)
 
 
 _PARAGRAPH_HEADING_LEVEL: Final = 7
