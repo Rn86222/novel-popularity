@@ -1,4 +1,7 @@
-"""Parse the Goodreads dumps into one row per work, summing readership over editions."""
+"""Parse the Goodreads dumps into one row per work.
+
+Ratings come from the work records: the edition dump holds only some editions of each work.
+"""
 
 from __future__ import annotations
 
@@ -26,9 +29,7 @@ BOOK_FIELDS = (
     "isbn",
     "isbn13",
     "language_code",
-    "average_rating",
     "ratings_count",
-    "text_reviews_count",
     "num_pages",
     "publication_year",
     "is_ebook",
@@ -59,15 +60,13 @@ def _to_float(value: Any) -> float | None:  # noqa: ANN401 - JSON fields are unt
 
 
 def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
-    """One row per edition, with the fields needed for popularity and controls."""
+    """One row per edition, for the fields the work records lack."""
     source = path or goodreads_dir() / "goodreads_books.json.gz"
     rows: list[dict[str, Any]] = []
 
     for record in iter_json_lines(source, description="books"):
         row = {field: record.get(field) for field in BOOK_FIELDS}
         row["ratings_count"] = _to_int(row["ratings_count"]) or 0
-        row["text_reviews_count"] = _to_int(row["text_reviews_count"]) or 0
-        row["average_rating"] = _to_float(row["average_rating"])
         row["num_pages"] = _to_int(row["num_pages"])
         row["publication_year"] = _to_int(row["publication_year"])
         authors = record.get("authors") or []
@@ -81,22 +80,10 @@ def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
 
 
 def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
-    """Collapse editions to works; the rating is the ratings-weighted mean."""
-    editions = editions[editions["work_id"].notna()].copy()
-    editions["rating_mass"] = editions["average_rating"] * editions["ratings_count"]
-
+    """Title, author and length per work, from the editions in the dump."""
+    editions = editions[editions["work_id"].notna()]
     grouped = editions.groupby("work_id", sort=False)
-    works = grouped.agg(
-        ratings_count=("ratings_count", "sum"),
-        text_reviews_count=("text_reviews_count", "sum"),
-        rating_mass=("rating_mass", "sum"),
-        n_editions=("book_id", "count"),
-        num_pages=("num_pages", "median"),
-    )
-    works["average_rating"] = (works["rating_mass"] / works["ratings_count"]).where(
-        works["ratings_count"] > 0
-    )
-    works = works.drop(columns="rating_mass")
+    works = grouped.agg(n_editions_in_dump=("book_id", "count"), num_pages=("num_pages", "median"))
 
     # Title, language and author come from the most-rated edition.
     primary = (
@@ -111,20 +98,29 @@ def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
     return works
 
 
+def work_row(record: dict[str, Any]) -> dict[str, Any]:
+    """Ratings over all of a work's editions, and its original publication."""
+    ratings_count = _to_int(record.get("ratings_count")) or 0
+    ratings_sum = _to_int(record.get("ratings_sum")) or 0
+    return {
+        "work_id": record["work_id"],
+        "ratings_count": ratings_count,
+        "average_rating": ratings_sum / ratings_count if ratings_count else None,
+        "text_reviews_count": _to_int(record.get("text_reviews_count")) or 0,
+        "n_editions": _to_int(record.get("books_count")),
+        "original_publication_year": _plausible_year(
+            _to_int(record.get("original_publication_year"))
+        ),
+        "original_title": record.get("original_title"),
+    }
+
+
 def build_work_table(*, path: Path | None = None) -> pd.DataFrame:
-    """Original publication year per work (edition years are reissue dates)."""
+    """One row per work from the work records; see :func:`work_row`."""
     source = path or goodreads_dir() / "goodreads_book_works.json.gz"
-    rows = [
-        {
-            "work_id": record["work_id"],
-            "original_publication_year": _plausible_year(
-                _to_int(record.get("original_publication_year"))
-            ),
-            "original_title": record.get("original_title"),
-        }
-        for record in iter_json_lines(source, description="works")
-    ]
-    return pd.DataFrame(rows)
+    return pd.DataFrame(
+        [work_row(record) for record in iter_json_lines(source, description="works")]
+    )
 
 
 YEAR_RANGE = (-800, 2028)

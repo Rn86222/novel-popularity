@@ -1,6 +1,6 @@
 """Fetch the Goodreads Book Graph dumps, resuming interrupted transfers.
 
-rye run python scripts/fetch_goodreads.py [--reader-dumps] [--build]
+rye run python scripts/fetch_goodreads.py [--reader-dumps] [--build [--rebuild]]
 """
 
 from __future__ import annotations
@@ -32,6 +32,9 @@ def parse_args() -> argparse.Namespace:
         help="also build the work-level table (several minutes)",
     )
     parser.add_argument(
+        "--rebuild", action="store_true", help="build the table even where it is cached"
+    )
+    parser.add_argument(
         "--force", action="store_true", help="re-download even where the file is present"
     )
     return parser.parse_args()
@@ -49,7 +52,7 @@ def main() -> int:
 
     if args.build:
         print("\nbuilding the work-level table")
-        print(f"wrote {build_and_cache(force=args.force)}")
+        print(f"wrote {build_and_cache(force=args.rebuild)}")
     else:
         print("\nrun with --build to parse them now; otherwise the first scoring run will")
     return 0
