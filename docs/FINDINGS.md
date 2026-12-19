@@ -164,26 +164,43 @@ v14 の選択から、規則を作るのに使っていない200冊を無作為�
 
 html-body-v14 の surprisal は、v13 と本文の段落が同じ本（2,500〜25,000語で 2,182冊中 1,819冊、25,001〜50,000語で 3,058冊中 3,023冊）の結果を写し、残りを計算した（設定は 2026-12-14 の節と同じ）。写した本から各範囲5冊を SaT で計算し直し、本文・文・段落・章の区切りがすべて一致することを確かめた。計算の途中、GPU 0 と 2 で別の利用者の学習ジョブ（約39GB）とメモリが足りなくなって2つの分担が止まり、空いていた GPU 1 と 3 で続きを計算した。出力は `outputs/scores/2026-12-17_mgpt-40897bd_w512-c256_html-body-v14-sentences-sat-12l-sm-d70c72a/`（前者）と同じ名前の末尾 `_2`（後者）。文・段落・章ごとの集計を全冊で行い、単位のトークン数の和が本のトークン数と一致し、単位の surprisal の合計の和が本全体の合計と 2×10⁻¹⁰ nats 以内で一致した。
 
-## 2026-12-19 Goodreads との照合（title-surname-v1）
+## 2026-12-19 Goodreads との照合（title-author-v2）
 
-選択 v6・html-body-v14 で本文が 2,500語以上の本 13,327冊すべてを、UCSD Goodreads Book Graph の作品（`goodreads/works.parquet`、152万作品）に、正規化した題名と著者の姓の完全一致で照合した（`scripts/match_goodreads.py`、規則は `popularity/goodreads/matching.py`）。結果は `outputs/goodreads/2026-12-19_gutenberg-novels-v6-html-body-v14-words2500-any-…_title-surname-v1_2/matches.parquet` にあり、照合できなかった本を含めて1冊1行である。照合できたのは 3,298冊、題名と姓の一致する作品がなかったのは 10,022冊、同じ作品に別の本が当たったのは7冊（本文の長い方を照合できたとした）だった。
+選択 v6・html-body-v14 で本文が 2,500語以上の本 13,327冊すべてを、UCSD Goodreads Book Graph の作品（`goodreads/works.parquet`、152万作品）に照合した（`scripts/match_goodreads.py`、規則は `popularity/goodreads/matching.py`）。結果は `outputs/goodreads/2026-12-19_gutenberg-novels-v6-html-body-v14-words2500-any-…_title-author-v2/matches.parquet` にあり、照合できなかった本を含めて1冊1行である。照合できたのは 3,330冊、題名と著者の一致する作品がなかったのは 9,990冊、同じ作品に別の本が当たったのは7冊（本文の長い方を照合できたとした）だった。照合できた本のうち6冊は評価が0件で、平均評価がない。
 
 | 本文の語数 | 本 | 照合できた | うち mGPT（窓 512・文脈 256）で計算済み |
 |---|---|---|---|
-| 2,500〜25,000 | 2,179 | 539 | 539 |
-| 25,001〜50,000 | 3,051 | 655 | 655 |
-| 50,001〜100,000 | 5,749 | 1,363 | 0 |
-| 100,001〜200,000 | 2,128 | 629 | 0 |
-| 200,001〜 | 220 | 112 | 0 |
+| 2,500〜25,000 | 2,179 | 538 | 538 |
+| 25,001〜50,000 | 3,051 | 677 | 677 |
+| 50,001〜100,000 | 5,749 | 1,378 | 0 |
+| 100,001〜200,000 | 2,128 | 626 | 0 |
+| 200,001〜 | 220 | 111 | 0 |
 
 2026-12-17 の計算は語数の範囲ごとに重複を除いて選んだので、計算済みの 5,240冊のうち10冊は、同じ作品の長い版が上の範囲にあるため 13,327冊に入らない（Alice's Adventures in Wonderland の 9,601語の版、Mugby Junction、The Spy の学校向け縮約版など）。2つの範囲の計算結果を合わせると、この10作品は二重に入る。
 
+### 照合の規則
+
+| 規則 | 根拠 |
+|---|---|
+| 正規化した題名（副題・冠詞・記号を除く）と著者の姓が一致する作品を候補とする | 2026-08 の照合（タグ `v0-gutenberg-report`）から変えていない |
+| Goodreads 側は、作品を代表する版（ダンプの中で評価の最も多い版）の書き手を全員見る。書き手は、役割がないか、役割が author・writer・pseudonym・co-author・text・with の人 | 共著（C. N. と A. M. Williamson、Lloyd Osbourne と Stevenson など）。役割の記録は一定でなく、著者に `Author`、筆名に `Pseudonym` が付き本名には付かない版、編者に役割が付かない版がある |
+| 名も比べる。完全に一致するか、片方が頭文字でそれが一致するか、頭文字が同じで綴りの類似度（`difflib` の ratio）が 0.7 以上なら同じ名とする。「Wood, Henry, Mrs.」のように夫の名で書かれた著者と、名のない著者（Voltaire、Lord Dunsany）は比べない | 姓だけでは、同じ姓の別人の同名作品に当たる（Rog Phillips の Unthinkable が Clyde Phillips の評価909件の作品に当たっていた） |
+| Goodreads の題名に `Volume III` などの巻の表記がある作品には照合しない。`(Book 29)` などのシリーズ内の番号は除かない | 作品の一部だけの記録（Doctor Thorne: Volume III など4冊） |
+| 書き手の中に、役割に adapt・retold・コミックの作画（pencil・inker・letter・colorist）を含む人がいる作品と、題名に `Graphic Novel`・`Classics Illustrated` を含む作品には照合しない | 学習者向けの書き直し（Oxford Bookworms の Through the Looking Glass）、子ども向けの書き直し、コミック版に当たっていた |
+| 残った候補のうち評価数の最も多い作品をとる | 同じ作品の重複登録がある |
+
+綴りの類似度の基準は次の確認で決めた。題名と姓が一致する Gutenberg の本と Goodreads の書き手の組（約4,000組）のうち、名が完全一致でも頭文字の一致でもない41組をすべて読んだ。類似度だけで同じとされる8組はすべて同じ人（Maksim と Maxim 0.73、Aleksandr と Alexander 0.78、Carlo と Carol 0.80、誤記の Thomans と Thomas 0.92 など）、退けられる33組は別人か、共著の作品のもう1人の書き手で、別人のうち最も類似度が高いのは Medill と Molly の 0.55 だった（同じ人の Johanna と Juana の 0.67 は、評価の多い Johanna Spyri の作品に照合されるので影響しない）。片方に名がないため比べない89組もすべて読み、すべて同じ人だった。
+
 ### 作品の評価数の数え方
 
-`works.parquet` は、作品の評価数を、版ごとのダンプ（`goodreads_books.json.gz`）にある版の評価数の合計としていた。このダンプは各作品の版の一部しか持たない。照合できた 3,298作品で、ダンプにある版は、作品のダンプ（`goodreads_book_works.json.gz`）の `books_count` の中央値 6.7% で、全版がそろうのは71作品だった。照合できた本の 2,991冊で、版の合計が作品の評価数より少なかった（差の中央値18件、90パーセンタイル298件。The Legacy of Cain は1件と126件）。評価数・平均評価・レビュー数・版の数を作品のダンプから取るように直した（平均評価は `ratings_sum / ratings_count`）。版のダンプからは題名・著者・ページ数だけを取る。照合できた本のうち6冊は評価が0件で、平均評価がない。
+`works.parquet` は、作品の評価数を、版ごとのダンプ（`goodreads_books.json.gz`）にある版の評価数の合計としていた。このダンプは各作品の版の一部しか持たない。照合できた作品で、ダンプにある版は、作品のダンプ（`goodreads_book_works.json.gz`）の `books_count` の中央値 6.7% だった。評価数・平均評価・レビュー数・版の数を作品のダンプから取るように直した（平均評価は `ratings_sum / ratings_count`）。版のダンプからは題名・書き手・ページ数だけを取る。
 
-### 照合の誤り
+### 確かめたこと
 
-照合できた本から無作為に100冊を読んだ（seed 20261219、`scripts/audit_matches.py`、`outputs/measurements/goodreads_match_audit/<照合の実行>/`）。99冊は題名・著者・出版年が同じ作品だった。1冊（Doctor Thorne）は、Goodreads で第III巻だけが別の作品として登録された記録（評価16件）に当たっていた。主な記録はダンプになかった。ほかに、照合は正しいが選択の誤りである作品集が4冊あった（The Clicking of Cuthbert、My Man Jeeves、The Innocence of Father Brown、Betty's Bright Idea; …）。
+規則を変えるたびに、姓だけで照合する規則の結果と本ごとに比べ、照合できなくなった本・新たに照合できた本・当たる作品が変わった本をすべて読んだ。最終的に、照合できなくなった11冊は、同じ姓の別人の作品4冊、巻の記録4冊、Smith の構想をもとに Eklund が書いた別の小説 Lord Tedric、翻案の役割を持つ人がいる版の作品2冊（The Triumphs of Eugène Valmont の `Adapted by` Stephen Knight、File No. 113 の `Adapter` Nina Cooper。編者・翻訳者の誤記の可能性があるが、記録からは確かめられない）だった。新たに照合できた43冊は共著者の側の照合と、代表する版の先頭が挿絵画家などの本で、当たる作品が変わった5冊は別人の作品から本人の作品に替わったもの（Unthinkable、The Black Diamond）と評価の多い同名の記録に替わったものだった。途中の規則では、役割のない人だけを書き手としたために筆名の作品（Pansy、Francis Stevens）を落とし、翻案の作品を除かなかったためにコミック版・学習者向けの版に当たっていたので、上の規則に直した。
 
-照合できた全冊について、著者の名の頭文字が Gutenberg と Goodreads で違う73冊をすべて読むと、6冊は同じ姓の別人の同名作品に当たっていた（Unthinkable：Rog Phillips → Clyde Phillips の評価909件の作品、The Hell Ship：Ray → Philip Palmer、The Black Diamond：Francis Brett → Larry Young、The Fate：G. P. R. → Maya James、Rebellion：Joseph Medill → Molly Patterson、Goddess of the Moon：John Murray → Glenda Reynolds）。残りは同じ人の書き方の違い（`Mrs. Henry Wood`、`Shaw, Bernard` と `George Bernard Shaw`、共著者の片方など）だった。同じ題名と姓の作品が複数ある127冊では、評価数の最も多いものを選ぶ規則で、Unthinkable と The Black Diamond は正しい作品（評価1件）を退けていた。名の頭文字が同じ別人の作品に当たった誤りは、この確認では見つけられない。Goodreads の原著の出版年が著者の生涯（生年+10年〜没年+30年）から外れる282冊は、30冊を読むとすべて正しい作品で、出版年が再刊の年だった（282冊の中央値 2007年）。
+照合できた本から無作為に100冊を読んだ（seed 20261220、`scripts/audit_matches.py`、`outputs/measurements/goodreads_match_audit/<照合の実行>/`）。100冊すべてが題名・著者・出版年が同じ作品だった（誤りの割合の95%上限は約3.6%）。選択の誤り（短編1編の The Adventure of the Red Circle、ノンフィクションの In the Days of Queen Victoria）は照合とは別である。
+
+照合できる本を増やす余地は見つからなかった。照合できなかった本から無作為に40冊を選び、同じ題名で別の著者名の作品を見ると40冊とも別人の別の作品だった。別に40冊を選び、同じ姓の著者の題名の語が半分以上重なる作品を見ても、同じ作品はなかった。照合できない本の大半は、ダンプに入っていないと見られる。
+
+分かっている限界。Moby Dick は、Melville の4作品の合本の記録（評価7件）に当たる。名の頭文字まで同じ別人の作品は見分けられない。Goodreads の原著の出版年は、少ない評価の作品では再刊の年であることが多い（姓だけで照合する規則の結果で、出版年が著者の生涯から外れる282冊から30冊を読むと、すべて正しい作品で、出版年は再刊の年だった）。Gutenberg の著者欄が挿絵画家・翻訳者・編者になっている本が13,327冊中37冊ある。
