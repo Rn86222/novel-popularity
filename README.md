@@ -42,15 +42,18 @@ rye run check       # lint + typecheck + test
 rye run test -m gpu # 実モデルを使う統合テスト
 
 # surprisal の系列を作る（詳細は docs/PIPELINE.md）
-rye run python scripts/fetch_gutenberg_html.py --all   # 選択の候補すべての HTML を rsync ミラーから取得
+rye run python scripts/fetch_gutenberg_html.py   # 選択の候補すべての HTML を rsync ミラーから取得
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200
 rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文・段落・章ごとに集計
 rye run python scripts/audit_extraction.py   # 候補すべての本文の取り出しを記録し、選択のキャッシュを埋める
 rye run python scripts/carry_over_scores.py --from-scores outputs/scores/<run> --min-words <n> --max-words <n> --n-books <n>   # 本文が変わらない本の結果を新しい取り出しの版へ写す
+rye run python scripts/list_scores.py [--text-id <id>]   # 計算済みの surprisal を、実行ごとの設定と冊数で一覧する
 
 # Goodreads のダンプを取得する（人気の指標に使う場合）
 rye run python scripts/fetch_goodreads.py
+rye run python scripts/match_goodreads.py --min-words <n> [--max-words <n>]   # 選ばれる本すべてを Goodreads の作品に照合する
+rye run python scripts/audit_matches.py outputs/goodreads/<run> --n <n> --seed <seed>   # 照合を読んで確かめるための標本と印を書き出す
 ```
 
 ## 構成
@@ -73,6 +76,7 @@ outputs/        出力（git 管理外）
                   corpus/<日付>_<コーパス>_n<冊数>_seed<seed>/
                   prose/<日付>_<コーパス>_<前処理>/
                   scores/<日付>_<モデル>_<窓>_<前処理>/
+                  goodreads/<日付>_<コーパス>_<照合の規則>/matches.parquet
                   設定ごとに別ディレクトリ。manifest.json に設定一式が入る
 ```
 
