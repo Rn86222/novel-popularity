@@ -1,10 +1,11 @@
-"""Match corpus texts to Goodreads works by normalised title and author surname."""
+"""Match corpus texts to Goodreads works by normalised title and the author's name."""
 
 from __future__ import annotations
 
 import logging
 import re
 import unicodedata
+from difflib import SequenceMatcher
 
 import pandas as pd
 
@@ -61,12 +62,137 @@ def normalize_author(name: object) -> str:
     return tokens[-1] if tokens else ""
 
 
-MATCHING_VERSION = "title-surname-v1"
+_WORD = re.compile(r"[a-z]+")
+_BRACKETED = re.compile(r"\[[^\]]*\]")
+# Titles, honorifics and name particles, which say nothing about which person it is.
+_NOT_GIVEN_NAMES = _NAME_SUFFIXES | frozenset(
+    (
+        "mr", "mrs", "miss", "ms", "lady", "lord", "sir", "dame", "baron", "baroness",
+        "count", "countess", "comtesse", "duchesse", "captain", "capt", "major", "colonel",
+        "col", "general", "rev", "dr", "prof", "de", "du", "von", "van", "der", "la", "le",
+    )
+)  # fmt: skip
+_VOLUME = re.compile(
+    r"\bvol(?:ume)?\.?\s*(?:[ivxlc]+|\d+|one|two|three|four|five|six)\b"
+    r"(?!\s*(?:-|to|and|&|,)\s*(?:[ivxlc]+|\d+))"
+)
+
+SIMILAR_NAME = 0.7
+"""Spellings of one given name (``Maksim``, ``Maxim``) at least this similar are the same name."""
+
+
+def catalogue_given_names(author: object) -> tuple[str, ...] | None:
+    """Given names from ``Surname, Given (Full), years [role]``; None if it names no one's own."""
+    text = _BRACKETED.sub("", _fold(_as_text(author)).lower())
+    parts = [p.strip() for p in text.split(",") if p.strip() and not re.search(r"\d", p)]
+    rest = parts[1:]
+    # "Wood, Henry, Mrs.": the given name is her husband's.
+    if any(_WORD.findall(part) == ["mrs"] for part in rest):
+        return None
+    names = tuple(t for t in _WORD.findall(" ".join(rest)) if t not in _NOT_GIVEN_NAMES)
+    return names or None
+
+
+def goodreads_given_names(name: object) -> tuple[str, ...] | None:
+    """Given names from ``Given Surname`` (or ``Surname, Given``); None if it names no one's own."""
+    if "," in _as_text(name):
+        return catalogue_given_names(name)
+    tokens = _WORD.findall(_fold(_as_text(name)).lower())
+    while len(tokens) > 1 and tokens[-1] in _NAME_SUFFIXES:
+        tokens.pop()
+    if not tokens or tokens[0] == "mrs":
+        return None
+    names = tuple(t for t in tokens[:-1] if t not in _NOT_GIVEN_NAMES)
+    return names or None
+
+
+def _same_name(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if left[0] != right[0]:
+        return False
+    if len(left) == 1 or len(right) == 1:
+        return True
+    return SequenceMatcher(None, left, right).ratio() >= SIMILAR_NAME
+
+
+def same_given_names(left: tuple[str, ...] | None, right: tuple[str, ...] | None) -> bool:
+    """Whether two sets of given names can belong to one person; unknown ones always can."""
+    if left is None or right is None:
+        return True
+    return any(_same_name(a, b) for a in left for b in right)
+
+
+_ADAPTATION_TITLE = re.compile(r"\bgraphic novel\b|\bclassics illustrated\b")
+
+
+def names_an_adaptation(title: object) -> bool:
+    """Whether a Goodreads title names a comic adaptation."""
+    return bool(_ADAPTATION_TITLE.search(_fold(_as_text(title)).lower()))
+
+
+def names_a_volume(title: object) -> bool:
+    """Whether a Goodreads title is one volume of a work (``Doctor Thorne: Volume III``)."""
+    return bool(_VOLUME.search(_fold(_as_text(title)).lower()))
+
+
+MATCHING_VERSION = "title-author-v2"
 """Bump when a rule above or in :func:`match_to_works` changes."""
 
 MATCHED = "matched"
 NO_WORK = "no work with this title and author"
 SAME_WORK = "another book matched the same work"
+
+
+def candidate_pairs(
+    candidates: pd.DataFrame,
+    works: pd.DataFrame,
+    *,
+    title_column: str = "title",
+    author_column: str = "author",
+) -> pd.DataFrame:
+    """Every (candidate row, work, Goodreads author) sharing title and surname, with both tests."""
+    left = pd.DataFrame(
+        {
+            "row": range(len(candidates)),
+            "_title_key": candidates[title_column].map(normalize_title).to_numpy(),
+            "_author_key": candidates[author_column].map(normalize_author).to_numpy(),
+            "given": candidates[author_column].map(catalogue_given_names).to_numpy(),
+        }
+    )
+    source_title = "title_without_series" if "title_without_series" in works else "title"
+    if "author_names" in works:
+        names = works["author_names"].where(
+            works["author_names"].map(len) > 0, works["author_name"].map(lambda n: [n])
+        )
+    else:
+        names = works["author_name"].map(lambda n: [n])
+    right = pd.DataFrame(
+        {
+            "work_id": works["work_id"].to_numpy(),
+            "_title_key": works[source_title].map(normalize_title).to_numpy(),
+            "matched_author": names.to_numpy(),
+            "volume": (
+                works[source_title].map(names_a_volume)
+                | works.get("title", works[source_title]).map(names_a_volume)
+            ).to_numpy(),
+            "adaptation": (
+                works.get("adapted", pd.Series(False, index=works.index)).fillna(False)
+                | works.get("title", works[source_title]).map(names_an_adaptation)
+            ).to_numpy(),
+            "ratings_count": works["ratings_count"].to_numpy(),
+        }
+    )
+    right = right[right["_title_key"].isin(set(left["_title_key"]))].explode("matched_author")
+    right["_author_key"] = right["matched_author"].map(normalize_author)
+    pairs = left.merge(right, on=["_title_key", "_author_key"]).drop(
+        columns=["_title_key", "_author_key"]
+    )
+    pairs["same_person"] = [
+        same_given_names(given, goodreads_given_names(name))
+        for given, name in zip(pairs["given"], pairs["matched_author"], strict=True)
+    ]
+    return pairs
 
 
 def match_to_works(
@@ -79,27 +205,27 @@ def match_to_works(
 ) -> pd.DataFrame:
     """Every candidate with the Goodreads work sharing its title and author; ``match`` says how.
 
-    Among works sharing a key the most-rated is taken; among candidates landing on one work,
-    the longest text is ``MATCHED`` and the rest ``SAME_WORK``.
+    A work matches if one of its writers has the candidate's surname and compatible given
+    names, and it is neither one volume nor an adaptation. Among such works the most-rated is
+    taken; among candidates landing on one work, the longest text is ``MATCHED`` and the rest
+    ``SAME_WORK``.
     """
     if text_length_column and text_length_column not in candidates.columns:
         text_length_column = None
-    left = candidates.copy()
-    left["_title_key"] = left[title_column].map(normalize_title)
-    left["_author_key"] = left[author_column].map(normalize_author)
-
-    right = works.copy()
-    source_title = "title_without_series" if "title_without_series" in right else "title"
-    right["_title_key"] = right[source_title].fillna("").map(normalize_title)
-    right["_author_key"] = right["author_name"].map(normalize_author)
-    keys = ["_title_key", "_author_key"]
-    right["n_works_with_key"] = right.groupby(keys)["work_id"].transform("size")
-    right = right.sort_values("ratings_count", ascending=False).drop_duplicates(
-        subset=keys, keep="first"
+    pairs = candidate_pairs(
+        candidates, works, title_column=title_column, author_column=author_column
     )
+    n_works = pairs.groupby("row")["work_id"].nunique()
+    chosen = (
+        pairs[pairs["same_person"] & ~pairs["volume"] & ~pairs["adaptation"]]
+        .sort_values("ratings_count", ascending=False, kind="stable")
+        .drop_duplicates("row")
+        .set_index("row")[["work_id", "matched_author"]]
+    )
+    merged = candidates.reset_index(drop=True).join(chosen)
+    merged["n_works_with_key"] = n_works.reindex(merged.index, fill_value=0).to_numpy()
+    merged = merged.merge(works, on="work_id", how="left", suffixes=("", "_gr"))
 
-    merged = left.merge(right, on=keys, how="left", suffixes=("", "_gr")).drop(columns=keys)
-    merged["n_works_with_key"] = merged["n_works_with_key"].fillna(0).astype(int)
     has_work = merged["work_id"].notna()
     order = merged[has_work].sort_values(text_length_column or title_column, kind="stable")
     kept = order.drop_duplicates(subset="work_id", keep="last").index
@@ -108,4 +234,4 @@ def match_to_works(
     merged.loc[kept, "match"] = MATCHED
 
     logger.info("%s", merged["match"].value_counts().to_dict())
-    return merged.reset_index(drop=True)
+    return merged

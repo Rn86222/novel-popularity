@@ -28,7 +28,7 @@ COLUMNS = [
     "author",
     "n_words",
     "title_gr",
-    "author_name",
+    "matched_author",
     "original_title",
     "original_publication_year",
     "num_pages",
@@ -62,7 +62,7 @@ def marks(matched: pd.DataFrame) -> pd.DataFrame:
     """Mark a differing forename initial, and a year before birth + 10 or after death + 30."""
     marked = matched.copy()
     gutenberg = marked["author"].map(lambda a: forename_initial(a, surname_first=True))
-    goodreads = marked["author_name"].map(lambda a: forename_initial(a, surname_first=False))
+    goodreads = marked["matched_author"].map(lambda a: forename_initial(a, surname_first=False))
     marked["forename_differs"] = (gutenberg != "") & (goodreads != "") & (gutenberg != goodreads)
     spans = marked["author"].map(lifespan)
     year = marked["original_publication_year"]

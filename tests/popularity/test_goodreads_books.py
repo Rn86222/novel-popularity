@@ -1,9 +1,14 @@
+import gzip
+import json
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
 from novel_popularity.popularity.goodreads.books import (
     _plausible_year,
     aggregate_to_works,
+    build_edition_table,
     work_row,
 )
 
@@ -23,6 +28,8 @@ def make_editions() -> pd.DataFrame:
             "title_without_series": ["Emma", "Emma", "Persuasion"],
             "language_code": ["eng"] * 3,
             "author_id": ["a1"] * 3,
+            "author_ids": [["a1"]] * 3,
+            "adapted": [False] * 3,
             "isbn": ["i1", "i2", "i3"],
             "ratings_count": [1000, 200, 50],
             "num_pages": [300, 320, 250],
@@ -49,3 +56,24 @@ def test_a_work_without_ratings_has_no_average() -> None:
 def test_a_work_is_represented_by_its_most_rated_edition() -> None:
     works = aggregate_to_works(make_editions()).set_index("work_id")
     assert works.loc["w1", "primary_book_id"] == "b1"
+
+
+def test_writers_and_adaptations_are_read_from_author_roles(tmp_path: Path) -> None:
+    editions = [
+        {"book_id": "b1", "work_id": "w1", "authors": [
+            {"author_id": "pen", "role": "Pseudonym"},
+            {"author_id": "tr", "role": "Translator"},
+            {"author_id": "co", "role": ""},
+        ]},
+        {"book_id": "b2", "work_id": "w2", "authors": [
+            {"author_id": "art", "role": "Adapter, Illustrator"},
+            {"author_id": "orig", "role": ""},
+        ]},
+    ]  # fmt: skip
+    path = tmp_path / "books.json.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        f.writelines(json.dumps(edition) + "\n" for edition in editions)
+    table = build_edition_table(path=path).set_index("book_id")
+    assert table.loc["b1", "author_ids"] == ["pen", "co"]
+    assert not table.loc["b1", "adapted"]
+    assert table.loc["b2", "adapted"]

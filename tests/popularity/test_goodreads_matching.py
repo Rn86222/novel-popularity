@@ -5,9 +5,12 @@ from novel_popularity.popularity.goodreads.matching import (
     MATCHED,
     NO_WORK,
     SAME_WORK,
+    catalogue_given_names,
+    goodreads_given_names,
     match_to_works,
     normalize_author,
     normalize_title,
+    same_given_names,
 )
 
 
@@ -128,3 +131,41 @@ def test_accented_titles_match_their_unaccented_spelling() -> None:
 
 def test_suffix_stripping_does_not_merge_different_authors() -> None:
     assert normalize_author("John Doe Jr.") != normalize_author("John Roe Jr.")
+
+
+@pytest.mark.parametrize(
+    ("gutenberg", "goodreads", "same"),
+    [
+        ("Gorky, Maksim, 1868-1936", "Maxim Gorky", True),
+        ("Wood, Henry, Mrs., 1814-1887", "Mrs. Henry Wood", True),
+        ("Ward, Humphry, Mrs., 1851-1920", "Mary Augusta Ward", True),
+        ("Forster, E. M. (Edward Morgan)", "E.M. Forster", True),
+        ("Phillips, Rog, 1909-1965", "Clyde Phillips", False),
+        ("Patterson, Joseph Medill, 1879-1946", "Molly Patterson", False),
+    ],
+)
+def test_given_names_tell_people_with_one_surname_apart(
+    gutenberg: str, goodreads: str, same: bool
+) -> None:
+    assert (
+        same_given_names(catalogue_given_names(gutenberg), goodreads_given_names(goodreads)) is same
+    )
+
+
+def test_a_co_author_and_not_a_volume_is_matched() -> None:
+    works = pd.DataFrame(
+        {
+            "work_id": ["w1", "w2"],
+            "title_without_series": ["Doctor Thorne: Volume III", "Set in Silver"],
+            "author_name": ["Anthony Trollope", "C.N. Williamson"],
+            "author_names": [["Anthony Trollope"], ["C.N. Williamson", "A.M. Williamson"]],
+            "ratings_count": [16, 22],
+        }
+    )
+    candidates = pd.DataFrame(
+        {
+            "title": ["Doctor Thorne", "Set in Silver"],
+            "author": ["Trollope, Anthony", "Williamson, A. M. (Alice Muriel)"],
+        }
+    )
+    assert list(match_to_works(candidates, works)["work_id"].fillna("")) == ["", "w2"]

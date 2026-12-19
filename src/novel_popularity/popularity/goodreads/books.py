@@ -59,6 +59,23 @@ def _to_float(value: Any) -> float | None:  # noqa: ANN401 - JSON fields are unt
         return None
 
 
+WRITER_ROLES = frozenset(("", "author", "writer", "pseudonym", "co-author", "text", "with"))
+ADAPTER_ROLES = ("adapt", "retold", "pencil", "inker", "letter", "colorist", "colourist")
+"""Substrings of a role that make the edition an adaptation, a retelling or a comic."""
+
+
+def _roles(role: object) -> list[str]:
+    return [part.strip().lower() for part in str(role or "").split(",")]
+
+
+def _writes(roles: list[str]) -> bool:
+    return any(role in WRITER_ROLES for role in roles)
+
+
+def _adapts(roles: list[str]) -> bool:
+    return any(mark in role for role in roles for mark in ADAPTER_ROLES)
+
+
 def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
     """One row per edition, for the fields the work records lack."""
     source = path or goodreads_dir() / "goodreads_books.json.gz"
@@ -70,6 +87,11 @@ def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
         row["num_pages"] = _to_int(row["num_pages"])
         row["publication_year"] = _to_int(row["publication_year"])
         authors = record.get("authors") or []
+        roles = [_roles(a.get("role")) for a in authors]
+        row["author_ids"] = [
+            a["author_id"] for a, r in zip(authors, roles, strict=True) if _writes(r)
+        ]
+        row["adapted"] = any(_adapts(r) for r in roles)
         row["author_id"] = authors[0]["author_id"] if authors else None
         row["n_series"] = len(record.get("series") or [])
         rows.append(row)
@@ -89,7 +111,18 @@ def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
     primary = (
         editions.sort_values("ratings_count", ascending=False)
         .groupby("work_id", sort=False)
-        .first()[["title_without_series", "title", "language_code", "author_id", "isbn", "book_id"]]
+        .first()[
+            [
+                "title_without_series",
+                "title",
+                "language_code",
+                "author_id",
+                "author_ids",
+                "adapted",
+                "isbn",
+                "book_id",
+            ]
+        ]
         .rename(columns={"book_id": "primary_book_id"})
     )
 
@@ -176,7 +209,12 @@ def build_and_cache(*, force: bool = False) -> Path:
     editions = build_edition_table()
     works = aggregate_to_works(editions)
     works = works.merge(build_work_table(), on="work_id", how="left")
-    works = works.merge(build_author_table(), on="author_id", how="left")
+    authors = build_author_table()
+    names = dict(zip(authors["author_id"], authors["author_name"], strict=True))
+    works["author_names"] = works["author_ids"].map(
+        lambda ids: [names[i] for i in ids if i in names]
+    )
+    works = works.merge(authors, on="author_id", how="left")
     works = works.merge(
         build_genre_table().rename(columns={"book_id": "primary_book_id"}),
         on="primary_book_id",
