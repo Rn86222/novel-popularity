@@ -61,6 +61,14 @@ def normalize_author(name: object) -> str:
     return tokens[-1] if tokens else ""
 
 
+MATCHING_VERSION = "title-surname-v1"
+"""Bump when a rule above or in :func:`match_to_works` changes."""
+
+MATCHED = "matched"
+NO_WORK = "no work with this title and author"
+SAME_WORK = "another book matched the same work"
+
+
 def match_to_works(
     candidates: pd.DataFrame,
     works: pd.DataFrame,
@@ -69,10 +77,10 @@ def match_to_works(
     author_column: str = "author",
     text_length_column: str | None = "n_chars",
 ) -> pd.DataFrame:
-    """Join ``candidates`` to Goodreads works; unmatched rows are dropped.
+    """Every candidate with the Goodreads work sharing its title and author; ``match`` says how.
 
-    Among works sharing a key the most-rated is kept; among candidates landing on
-    one work, the longest text.
+    Among works sharing a key the most-rated is taken; among candidates landing on one work,
+    the longest text is ``MATCHED`` and the rest ``SAME_WORK``.
     """
     if text_length_column and text_length_column not in candidates.columns:
         text_length_column = None
@@ -84,26 +92,20 @@ def match_to_works(
     source_title = "title_without_series" if "title_without_series" in right else "title"
     right["_title_key"] = right[source_title].fillna("").map(normalize_title)
     right["_author_key"] = right["author_name"].map(normalize_author)
-
+    keys = ["_title_key", "_author_key"]
+    right["n_works_with_key"] = right.groupby(keys)["work_id"].transform("size")
     right = right.sort_values("ratings_count", ascending=False).drop_duplicates(
-        subset=["_title_key", "_author_key"], keep="first"
+        subset=keys, keep="first"
     )
 
-    merged = left.merge(right, on=["_title_key", "_author_key"], how="left", suffixes=("", "_gr"))
-    matched = merged[merged["work_id"].notna()].drop(columns=["_title_key", "_author_key"])
-    n_unmatched = len(left) - len(matched)
+    merged = left.merge(right, on=keys, how="left", suffixes=("", "_gr")).drop(columns=keys)
+    merged["n_works_with_key"] = merged["n_works_with_key"].fillna(0).astype(int)
+    has_work = merged["work_id"].notna()
+    order = merged[has_work].sort_values(text_length_column or title_column, kind="stable")
+    kept = order.drop_duplicates(subset="work_id", keep="last").index
+    merged["match"] = NO_WORK
+    merged.loc[has_work, "match"] = SAME_WORK
+    merged.loc[kept, "match"] = MATCHED
 
-    # Several digitisations of one novel would otherwise count as separate books.
-    n_duplicates = int(matched["work_id"].duplicated().sum())
-    matched = matched.sort_values(text_length_column or title_column).drop_duplicates(
-        subset="work_id", keep="last"
-    )
-
-    logger.info(
-        "matched %d of %d candidates (%d unmatched, %d duplicate works collapsed)",
-        len(matched),
-        len(left),
-        n_unmatched,
-        n_duplicates,
-    )
-    return matched.reset_index(drop=True)
+    logger.info("%s", merged["match"].value_counts().to_dict())
+    return merged.reset_index(drop=True)
