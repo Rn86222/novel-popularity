@@ -343,3 +343,44 @@ def aggregate_units(scores: Path, *, force: bool = False, shard: int = 0, n_shar
         pd.concat(tables, ignore_index=True).to_parquet(target, index=False)
         written += 1
     return written
+
+
+SCORE_SETTINGS = (
+    "model_id",
+    "model_revision",
+    "tokenizer_id",
+    "dtype",
+    "window_size",
+    "context_prefix",
+    "batch_size",
+    "preprocessing",
+    "prose_run",
+)
+
+
+def scored_books() -> pd.DataFrame:
+    """One row per book and scoring run on disk, with the run's settings and its corpus."""
+    rows: list[dict[str, object]] = []
+    for manifest_path in sorted((output_dir() / "scores").glob("*/manifest.json")):
+        scores = manifest_path.parent
+        settings = json.loads(manifest_path.read_text(encoding="utf-8"))["settings"]
+        prose_manifest = output_dir() / "prose" / str(settings.get("prose_run")) / "manifest.json"
+        corpus = (
+            json.loads(prose_manifest.read_text(encoding="utf-8"))["settings"].get("corpus")
+            if prose_manifest.exists()
+            else None
+        )
+        units = {path.stem for path in units_dir(scores).glob("*.parquet")}
+        for path in sorted(surprisal_dir_of(scores).glob("*.npz")):
+            rows.append(
+                {
+                    "run": scores.name,
+                    "text_id": int(path.stem),
+                    "corpus": corpus,
+                    **{key: settings.get(key) for key in SCORE_SETTINGS},
+                    "has_units": path.stem in units,
+                }
+            )
+    columns = ["run", "text_id", "corpus", *SCORE_SETTINGS, "has_units"]
+    integers = dict.fromkeys(("window_size", "context_prefix", "batch_size"), "Int64")
+    return pd.DataFrame(rows, columns=columns).astype(integers)
