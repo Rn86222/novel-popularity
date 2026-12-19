@@ -166,7 +166,7 @@ html-body-v14 の surprisal は、v13 と本文の段落が同じ本（2,500〜2
 
 ## 2026-12-19 Goodreads との照合（title-surname-v1）
 
-選択 v6・html-body-v14 で本文が 2,500語以上の本 13,327冊すべてを、UCSD Goodreads Book Graph の作品（`goodreads/works.parquet`、152万作品）に、正規化した題名と著者の姓の完全一致で照合した（`scripts/match_goodreads.py`、規則は `popularity/goodreads/matching.py`）。結果は `outputs/goodreads/2026-12-19_gutenberg-novels-v6-html-body-v14-words2500-any-…_title-surname-v1/matches.parquet` にあり、照合できなかった本を含めて1冊1行である。照合できたのは 3,298冊、題名と姓の一致する作品がなかったのは 10,022冊、同じ作品に別の本が当たったのは7冊（本文の長い方を照合できたとした）だった。
+選択 v6・html-body-v14 で本文が 2,500語以上の本 13,327冊すべてを、UCSD Goodreads Book Graph の作品（`goodreads/works.parquet`、152万作品）に、正規化した題名と著者の姓の完全一致で照合した（`scripts/match_goodreads.py`、規則は `popularity/goodreads/matching.py`）。結果は `outputs/goodreads/2026-12-19_gutenberg-novels-v6-html-body-v14-words2500-any-…_title-surname-v1_2/matches.parquet` にあり、照合できなかった本を含めて1冊1行である。照合できたのは 3,298冊、題名と姓の一致する作品がなかったのは 10,022冊、同じ作品に別の本が当たったのは7冊（本文の長い方を照合できたとした）だった。
 
 | 本文の語数 | 本 | 照合できた | うち mGPT（窓 512・文脈 256）で計算済み |
 |---|---|---|---|
@@ -178,8 +178,14 @@ html-body-v14 の surprisal は、v13 と本文の段落が同じ本（2,500〜2
 
 2026-12-17 の計算は語数の範囲ごとに重複を除いて選んだので、計算済みの 5,240冊のうち10冊は、同じ作品の長い版が上の範囲にあるため 13,327冊に入らない（Alice's Adventures in Wonderland の 9,601語の版、Mugby Junction、The Spy の学校向け縮約版など）。2つの範囲の計算結果を合わせると、この10作品は二重に入る。
 
+### 作品の評価数の数え方
+
+`works.parquet` は、作品の評価数を、版ごとのダンプ（`goodreads_books.json.gz`）にある版の評価数の合計としていた。このダンプは各作品の版の一部しか持たない。照合できた 3,298作品で、ダンプにある版は、作品のダンプ（`goodreads_book_works.json.gz`）の `books_count` の中央値 6.7% で、全版がそろうのは71作品だった。照合できた本の 2,991冊で、版の合計が作品の評価数より少なかった（差の中央値18件、90パーセンタイル298件。The Legacy of Cain は1件と126件）。評価数・平均評価・レビュー数・版の数を作品のダンプから取るように直した（平均評価は `ratings_sum / ratings_count`）。版のダンプからは題名・著者・ページ数だけを取る。
+
+直した後の照合では、照合できる本は変わらず、当たる作品が変わったのは2冊だった（The Green Eyes of Bâst と Damned If You Don't で、評価数の多い同名の記録に替わった）。照合できた本の評価数の中央値は41件から65件に、10件以上の本は 2,344冊から 2,695冊に、100件以上の本は 1,247冊から 1,404冊になった。同じ作品に当たった本の平均評価は、版の平均を評価数で重み付けしたものと、99%の本で 0.005 以内、最大 0.04（The Deep Lake Mystery）違った。評価が0件で平均評価のない本が6冊ある。
+
+### 照合の誤り
+
 照合できた本から無作為に100冊を読んだ（seed 20261219、`scripts/audit_matches.py`、`outputs/measurements/goodreads_match_audit/<照合の実行>/`）。99冊は題名・著者・出版年が同じ作品だった。1冊（Doctor Thorne）は、Goodreads で第III巻だけが別の作品として登録された記録（評価16件）に当たっていた。主な記録はダンプになかった。ほかに、照合は正しいが選択の誤りである作品集が4冊あった（The Clicking of Cuthbert、My Man Jeeves、The Innocence of Father Brown、Betty's Bright Idea; …）。
 
-照合できた全冊について、著者の名の頭文字が Gutenberg と Goodreads で違う73冊をすべて読むと、6冊は同じ姓の別人の同名作品に当たっていた（Unthinkable：Rog Phillips → Clyde Phillips の評価904件の作品、The Hell Ship：Ray → Philip Palmer、The Black Diamond：Francis Brett → Larry Young、The Fate：G. P. R. → Maya James、Rebellion：Joseph Medill → Molly Patterson、Goddess of the Moon：John Murray → Glenda Reynolds）。残りは同じ人の書き方の違い（`Mrs. Henry Wood`、`Shaw, Bernard` と `George Bernard Shaw`、共著者の片方など）だった。同じ題名と姓の作品が複数ある127冊では、評価数の最も多いものを選ぶ規則で、Unthinkable と The Black Diamond は正しい作品（評価1件）を退けていた。名の頭文字が同じ別人の作品に当たった誤りは、この確認では見つけられない。Goodreads の原著の出版年が著者の生涯（生年+10年〜没年+30年）から外れる282冊は、30冊を読むとすべて正しい作品で、出版年が再刊の年だった（282冊の中央値 2007年）。
-
-`works.parquet` の評価数（`ratings_count`）は、ダンプに入っている版の評価数の合計で、作品単位の評価数より少ない。ダンプの `goodreads_book_works.json.gz` は作品ごとの評価数（`ratings_count`）と合計点（`ratings_sum`）を持つ。照合できた 3,298冊のうち 2,991冊で作品単位の評価数が版の合計より多く、差の中央値は18件、90パーセンタイルは298件だった（The Legacy of Cain は1件と126件、St. Ives は8件と99件）。平均評価は、版の平均を評価数で重み付けしたものと作品単位の合計点から求めたものとで、全冊で 0.005 以内で一致した。
+照合できた全冊について、著者の名の頭文字が Gutenberg と Goodreads で違う73冊をすべて読むと、6冊は同じ姓の別人の同名作品に当たっていた（Unthinkable：Rog Phillips → Clyde Phillips の評価909件の作品、The Hell Ship：Ray → Philip Palmer、The Black Diamond：Francis Brett → Larry Young、The Fate：G. P. R. → Maya James、Rebellion：Joseph Medill → Molly Patterson、Goddess of the Moon：John Murray → Glenda Reynolds）。残りは同じ人の書き方の違い（`Mrs. Henry Wood`、`Shaw, Bernard` と `George Bernard Shaw`、共著者の片方など）だった。同じ題名と姓の作品が複数ある127冊では、評価数の最も多いものを選ぶ規則で、Unthinkable と The Black Diamond は正しい作品（評価1件）を退けていた。名の頭文字が同じ別人の作品に当たった誤りは、この確認では見つけられない。Goodreads の原著の出版年が著者の生涯（生年+10年〜没年+30年）から外れる282冊は、30冊を読むとすべて正しい作品で、出版年が再刊の年だった（282冊の中央値 2007年）。
