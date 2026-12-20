@@ -1,4 +1,4 @@
-"""Draw a corpus, preprocess it, and compute surprisal; see docs/PIPELINE.md.
+"""Draw a corpus, preprocess it, and compute surprisal; see docs/pipeline.md.
 
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --prose-only
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id>

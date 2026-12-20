@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WINDOW_SIZE: Final = 4096
 DEFAULT_CONTEXT_PREFIX: Final = 2048
-"""Measured with Qwen3-1.7B-Base; see docs/PIPELINE.md."""
+"""Measured with Qwen3-1.7B-Base; see docs/pipeline.md."""
 
 _CONVERSION_ENV: Final = "DISABLE_SAFETENSORS_CONVERSION"
 

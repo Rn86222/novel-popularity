@@ -2,9 +2,15 @@ import pandas as pd
 import pytest
 
 from novel_popularity.popularity.goodreads.matching import (
+    MATCHED,
+    NO_WORK,
+    SAME_WORK,
+    catalogue_given_names,
+    goodreads_given_names,
     match_to_works,
     normalize_author,
     normalize_title,
+    same_given_names,
 )
 
 
@@ -71,10 +77,10 @@ def test_matching_prefers_the_most_read_of_duplicate_works() -> None:
     )
     matched = match_to_works(candidates, make_works())
     assert list(matched["work_id"]) == ["w1"]
-    assert list(matched["ratings_count"]) == [1000]
+    assert list(matched["n_works_with_key"]) == [2]
 
 
-def test_unmatched_candidates_are_dropped_not_guessed() -> None:
+def test_unmatched_candidates_are_kept_without_a_work() -> None:
     candidates = pd.DataFrame(
         {
             "title": ["Emma", "A Book That Does Not Exist"],
@@ -82,11 +88,11 @@ def test_unmatched_candidates_are_dropped_not_guessed() -> None:
         }
     )
     matched = match_to_works(candidates, make_works())
-    assert list(matched["title"]) == ["Emma"]
+    assert list(matched["match"]) == [MATCHED, NO_WORK]
+    assert matched["work_id"].isna().tolist() == [False, True]
 
 
-def test_two_digitisations_of_one_work_collapse_to_a_single_row() -> None:
-    # Several scans of one novel must not count as separate books.
+def test_of_two_books_on_one_work_only_the_longer_is_matched() -> None:
     candidates = pd.DataFrame(
         {
             "title": ["Emma", "Emma (Illustrated)"],
@@ -95,13 +101,12 @@ def test_two_digitisations_of_one_work_collapse_to_a_single_row() -> None:
         }
     )
     matched = match_to_works(candidates, make_works())
-    assert len(matched) == 1
-    assert matched.iloc[0]["n_chars"] == 900_000, "the fuller text should survive"
+    assert list(matched["match"]) == [SAME_WORK, MATCHED]
 
 
 def test_the_same_title_by_a_different_author_does_not_match() -> None:
     candidates = pd.DataFrame({"title": ["Emma"], "author": ["Flaubert, Gustave"]})
-    assert match_to_works(candidates, make_works()).empty
+    assert list(match_to_works(candidates, make_works())["match"]) == [NO_WORK]
 
 
 @pytest.mark.parametrize(
@@ -126,3 +131,41 @@ def test_accented_titles_match_their_unaccented_spelling() -> None:
 
 def test_suffix_stripping_does_not_merge_different_authors() -> None:
     assert normalize_author("John Doe Jr.") != normalize_author("John Roe Jr.")
+
+
+@pytest.mark.parametrize(
+    ("gutenberg", "goodreads", "same"),
+    [
+        ("Gorky, Maksim, 1868-1936", "Maxim Gorky", True),
+        ("Wood, Henry, Mrs., 1814-1887", "Mrs. Henry Wood", True),
+        ("Ward, Humphry, Mrs., 1851-1920", "Mary Augusta Ward", True),
+        ("Forster, E. M. (Edward Morgan)", "E.M. Forster", True),
+        ("Phillips, Rog, 1909-1965", "Clyde Phillips", False),
+        ("Patterson, Joseph Medill, 1879-1946", "Molly Patterson", False),
+    ],
+)
+def test_given_names_tell_people_with_one_surname_apart(
+    gutenberg: str, goodreads: str, same: bool
+) -> None:
+    assert (
+        same_given_names(catalogue_given_names(gutenberg), goodreads_given_names(goodreads)) is same
+    )
+
+
+def test_a_co_author_and_not_a_volume_is_matched() -> None:
+    works = pd.DataFrame(
+        {
+            "work_id": ["w1", "w2"],
+            "title_without_series": ["Doctor Thorne: Volume III", "Set in Silver"],
+            "author_name": ["Anthony Trollope", "C.N. Williamson"],
+            "author_names": [["Anthony Trollope"], ["C.N. Williamson", "A.M. Williamson"]],
+            "ratings_count": [16, 22],
+        }
+    )
+    candidates = pd.DataFrame(
+        {
+            "title": ["Doctor Thorne", "Set in Silver"],
+            "author": ["Trollope, Anthony", "Williamson, A. M. (Alice Muriel)"],
+        }
+    )
+    assert list(match_to_works(candidates, works)["work_id"].fillna("")) == ["", "w2"]

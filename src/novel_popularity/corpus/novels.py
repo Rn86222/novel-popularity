@@ -1,4 +1,4 @@
-"""Which books are whole, single prose novels: the criteria in docs/PIPELINE.md.
+"""Which books are whole, single prose novels: the criteria in docs/pipeline.md.
 
 Each rule names why a book is left out, so every exclusion can be counted and checked.
 Catalogue rules read Gutenberg's subjects and titles; body rules read the extracted text.

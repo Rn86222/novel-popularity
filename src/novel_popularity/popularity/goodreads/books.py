@@ -1,4 +1,7 @@
-"""Parse the Goodreads dumps into one row per work, summing readership over editions."""
+"""Parse the Goodreads dumps into one row per work.
+
+Ratings come from the work records: the edition dump holds only some editions of each work.
+"""
 
 from __future__ import annotations
 
@@ -26,9 +29,7 @@ BOOK_FIELDS = (
     "isbn",
     "isbn13",
     "language_code",
-    "average_rating",
     "ratings_count",
-    "text_reviews_count",
     "num_pages",
     "publication_year",
     "is_ebook",
@@ -58,19 +59,39 @@ def _to_float(value: Any) -> float | None:  # noqa: ANN401 - JSON fields are unt
         return None
 
 
+WRITER_ROLES = frozenset(("", "author", "writer", "pseudonym", "co-author", "text", "with"))
+ADAPTER_ROLES = ("adapt", "retold", "pencil", "inker", "letter", "colorist", "colourist")
+"""Substrings of a role that make the edition an adaptation, a retelling or a comic."""
+
+
+def _roles(role: object) -> list[str]:
+    return [part.strip().lower() for part in str(role or "").split(",")]
+
+
+def _writes(roles: list[str]) -> bool:
+    return any(role in WRITER_ROLES for role in roles)
+
+
+def _adapts(roles: list[str]) -> bool:
+    return any(mark in role for role in roles for mark in ADAPTER_ROLES)
+
+
 def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
-    """One row per edition, with the fields needed for popularity and controls."""
+    """One row per edition, for the fields the work records lack."""
     source = path or goodreads_dir() / "goodreads_books.json.gz"
     rows: list[dict[str, Any]] = []
 
     for record in iter_json_lines(source, description="books"):
         row = {field: record.get(field) for field in BOOK_FIELDS}
         row["ratings_count"] = _to_int(row["ratings_count"]) or 0
-        row["text_reviews_count"] = _to_int(row["text_reviews_count"]) or 0
-        row["average_rating"] = _to_float(row["average_rating"])
         row["num_pages"] = _to_int(row["num_pages"])
         row["publication_year"] = _to_int(row["publication_year"])
         authors = record.get("authors") or []
+        roles = [_roles(a.get("role")) for a in authors]
+        row["author_ids"] = [
+            a["author_id"] for a, r in zip(authors, roles, strict=True) if _writes(r)
+        ]
+        row["adapted"] = any(_adapts(r) for r in roles)
         row["author_id"] = authors[0]["author_id"] if authors else None
         row["n_series"] = len(record.get("series") or [])
         rows.append(row)
@@ -81,28 +102,27 @@ def build_edition_table(*, path: Path | None = None) -> pd.DataFrame:
 
 
 def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
-    """Collapse editions to works; the rating is the ratings-weighted mean."""
-    editions = editions[editions["work_id"].notna()].copy()
-    editions["rating_mass"] = editions["average_rating"] * editions["ratings_count"]
-
+    """Title, author and length per work, from the editions in the dump."""
+    editions = editions[editions["work_id"].notna()]
     grouped = editions.groupby("work_id", sort=False)
-    works = grouped.agg(
-        ratings_count=("ratings_count", "sum"),
-        text_reviews_count=("text_reviews_count", "sum"),
-        rating_mass=("rating_mass", "sum"),
-        n_editions=("book_id", "count"),
-        num_pages=("num_pages", "median"),
-    )
-    works["average_rating"] = (works["rating_mass"] / works["ratings_count"]).where(
-        works["ratings_count"] > 0
-    )
-    works = works.drop(columns="rating_mass")
+    works = grouped.agg(n_editions_in_dump=("book_id", "count"), num_pages=("num_pages", "median"))
 
     # Title, language and author come from the most-rated edition.
     primary = (
         editions.sort_values("ratings_count", ascending=False)
         .groupby("work_id", sort=False)
-        .first()[["title_without_series", "title", "language_code", "author_id", "isbn", "book_id"]]
+        .first()[
+            [
+                "title_without_series",
+                "title",
+                "language_code",
+                "author_id",
+                "author_ids",
+                "adapted",
+                "isbn",
+                "book_id",
+            ]
+        ]
         .rename(columns={"book_id": "primary_book_id"})
     )
 
@@ -111,20 +131,29 @@ def aggregate_to_works(editions: pd.DataFrame) -> pd.DataFrame:
     return works
 
 
+def work_row(record: dict[str, Any]) -> dict[str, Any]:
+    """Ratings over all of a work's editions, and its original publication."""
+    ratings_count = _to_int(record.get("ratings_count")) or 0
+    ratings_sum = _to_int(record.get("ratings_sum")) or 0
+    return {
+        "work_id": record["work_id"],
+        "ratings_count": ratings_count,
+        "average_rating": ratings_sum / ratings_count if ratings_count else None,
+        "text_reviews_count": _to_int(record.get("text_reviews_count")) or 0,
+        "n_editions": _to_int(record.get("books_count")),
+        "original_publication_year": _plausible_year(
+            _to_int(record.get("original_publication_year"))
+        ),
+        "original_title": record.get("original_title"),
+    }
+
+
 def build_work_table(*, path: Path | None = None) -> pd.DataFrame:
-    """Original publication year per work (edition years are reissue dates)."""
+    """One row per work from the work records; see :func:`work_row`."""
     source = path or goodreads_dir() / "goodreads_book_works.json.gz"
-    rows = [
-        {
-            "work_id": record["work_id"],
-            "original_publication_year": _plausible_year(
-                _to_int(record.get("original_publication_year"))
-            ),
-            "original_title": record.get("original_title"),
-        }
-        for record in iter_json_lines(source, description="works")
-    ]
-    return pd.DataFrame(rows)
+    return pd.DataFrame(
+        [work_row(record) for record in iter_json_lines(source, description="works")]
+    )
 
 
 YEAR_RANGE = (-800, 2028)
@@ -180,7 +209,12 @@ def build_and_cache(*, force: bool = False) -> Path:
     editions = build_edition_table()
     works = aggregate_to_works(editions)
     works = works.merge(build_work_table(), on="work_id", how="left")
-    works = works.merge(build_author_table(), on="author_id", how="left")
+    authors = build_author_table()
+    names = dict(zip(authors["author_id"], authors["author_name"], strict=True))
+    works["author_names"] = works["author_ids"].map(
+        lambda ids: [names[i] for i in ids if i in names]
+    )
+    works = works.merge(authors, on="author_id", how="left")
     works = works.merge(
         build_genre_table().rename(columns={"book_id": "primary_book_id"}),
         on="primary_book_id",

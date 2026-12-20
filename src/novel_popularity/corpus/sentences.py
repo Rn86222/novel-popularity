@@ -63,7 +63,7 @@ class SaTSegmenter:
         from wtpsplit import SaT
 
         self._sat = SaT(model_id, from_pretrained_kwargs={"revision": revision})
-        # float16 gave byte-identical text to float32 at a quarter of the time (docs/PIPELINE.md).
+        # float16 gave byte-identical text to float32 at a quarter of the time (docs/pipeline.md).
         if dtype == "float16":
             self._sat.half()
         elif dtype != "float32":
@@ -89,7 +89,7 @@ class SaTSegmenter:
         """Sentence spans within each paragraph, relative to it.
 
         The paragraphs go in as one text, since SaT misses boundaries in a short paragraph
-        read alone (docs/PIPELINE.md); a paragraph end always ends a sentence.
+        read alone (docs/pipeline.md); a paragraph end always ends a sentence.
         """
         joined = _JOINER.join(paragraphs).replace("\n", " ")
         segments = list(

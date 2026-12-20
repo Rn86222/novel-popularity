@@ -13,6 +13,7 @@ from novel_popularity.pipeline import (
     _load_or_score,
     _needs_scoring,
     prepare_prose,
+    scored_books,
 )
 from novel_popularity.surprisal import ScoredDocument, ScoringMetadata
 from tests.surprisal.scoring_metadata import make_metadata
@@ -153,3 +154,23 @@ def test_prose_under_another_preprocessing_is_refused(tmp_path: Path) -> None:
     scorer = FakeScorer(make_metadata(preprocessing="mine"))
     with pytest.raises(ValueError, match="preprocessed as 'other'"):
         _load_or_score(tmp_path / "1.npz", prose, scorer, force=False)  # type: ignore[arg-type]
+
+
+def test_scored_books_lists_each_book_with_its_run_settings_and_corpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOVEL_POPULARITY_OUTPUT_DIR", str(tmp_path))
+    Run("prose", "2026-01-01", ("p",), {"corpus": "books-v1"}).save()
+    scores = Run(
+        "scores", "2026-01-01", ("s",), {"window_size": 512, "prose_run": "2026-01-01_p"}
+    ).save()
+    for path in (scores.directory / "surprisal/1.npz", scores.directory / "units/1.parquet"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (scores.directory / "surprisal/2.npz").touch()
+
+    books = scored_books()
+    assert books["text_id"].tolist() == [1, 2]
+    assert books["has_units"].tolist() == [True, False]
+    assert set(books["corpus"]) == {"books-v1"}
+    assert set(books["window_size"]) == {512}
