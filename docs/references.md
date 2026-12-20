@@ -2,10 +2,10 @@
 
 本研究に関係する文献を、次の2つに分けて書く。
 
-- **先行研究**（1〜4節）: 本研究の問いに近い研究と、実験の設計に関わる研究。何を報告しており、本研究とどう関係するか。
+- **先行研究**（1〜4節）: 本研究の問いに近い研究と、実験の設計に関わる研究。
 - **手法とデータの出典**（5節）: 実装と実験計画（[research-plan.md](research-plan.md)）が使っている手法とデータの一次出典。
 
-書誌を一次資料で確認できなかったものは、その旨を書く。2〜4節は2026年12月19日の文献調査による。
+書誌を一次資料で確認できなかったものは、その旨を書く。
 
 ## 1. 物語の推移と人気・評価
 
@@ -13,7 +13,7 @@
 
 - **Toubia, Berger, Eliashberg (2021), "How quantifying the shape of stories predicts their success", PNAS 118(26): e2011695118** ([RePEc](https://ideas.repec.org/a/nas/journl/v118y2021pe2011695118.html))
   - 約50,000のテキストで、意味の進み方を speed・volume・circuitousness の3つで定量化し、成功との関係を調べた。
-  - 速く進む映画・番組は好まれ、広く動く番組は好まれない、という結果を報告している（2026年12月以前の記録による）。2026年12月19日の調査では、本文と指標の定義を確認できなかった。
+  - 速く進む映画・番組は好まれ、広く動く番組は好まれない、と報告している。本文と指標の定義は確認できていない。
   - 対象は映画・TV・学術論文で、小説を含まない。
 - **Knight, Rocklage, Bart (2024), "Narrative reversals and story success", Science Advances 10(34): eadl2013** ([PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC11421681/))
   - 区間ごとの VADER の感情値の系列から反転点を検出した。
@@ -26,11 +26,9 @@
   - 81,526冊（PG19 28,730冊、Books3 52,796冊）で同じ新しさを測った。
   - Books3 の読者の評価と平均の新しさの相関は r = −0.002 だった。
   - PG19 のダウンロード数と circuitousness の相関は r = +0.406 だが、著者自身が長さによる交絡を指摘しており、段落数を統制した値は報告されていない。
-  - Zimmerman の2本は、どちらも単著の査読前のプレプリントである。同じ PG19 でも、従属変数によって結論が変わっている。
+  - Zimmerman の2本は、どちらも単著の査読前のプレプリントである。評価（Books3）とは無相関、読者規模・ダウンロード数（PG19）とは正の相関で、従属変数によって結論が変わっている。
 - **Boyd, Blackburn, Pennebaker (2020), "The narrative arc: Revealing core narrative structures through text analysis", Science Advances 6(32): eaba2196** ([PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC7413736))
   - 約4万の物語から narrative arc を抽出した。標準的な構造に従うことが人気と関係する証拠は得られなかった。
-- **Fudolig, Alshaabi, Cramer, Danforth, Dodds (2023), "A decomposition of book structure through ousiometric fluctuations in cumulative word-time", Humanities and Social Sciences Communications**（arXiv:2208.09496）
-  - 本の構造を、変動の成分に分解する試み。
 
 評価や人気との関係が報告されているのは推移の変化の量と反転で、平均的な新しさや標準的な構造への準拠では、関係がないか弱かった。
 
@@ -92,13 +90,6 @@
 - **Sui Generis スコア:** 同じ書き出しから20本の続きを生成し、ある区間の筋が他の生成に現れる割合の負の対数を重み付きで平均した（Xu, Jojic, Rao, Brockett, Dolan, "Echoes in AI: Quantifying lack of plot diversity in LLM outputs", PNAS 122(35): e2504966122, 2025）([PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC12415252/))。
 - **文の削除による salience:** ある文を削除したときの後続の本文の対数尤度の差で文の重要度を定義し、長編小説に適用した（Wilmot, Keller, "Memory and Knowledge Augmented Language Models for Inferring Salience in Long-Form Stories", EMNLP 2021, pp. 851–865）([ACL Anthology](https://aclanthology.org/2021.emnlp-main.65))。15万語を超える作品で、単一の GPU で4〜6時間かかった。
 
-**surprise と談話の構造**
-
-- **Tsipidi et al. (2024), "Surprise! Uniform Information Density Isn't the Whole Story", EMNLP 2024**
-  - 談話の構造と surprisal の推移を扱う。
-  - コーパスは English RST Discourse Treebank（Wall Street Journal の記事、約500トークン）で、小説を扱っていない。文書が文脈の窓に収まるので、窓の分割の問題に直面していない。
-  - 従属変数には3・5・7トークンの移動平均を使っている。
-
 ## 3. 人のデータとの対応
 
 ### 3.1 評定と読み時間
@@ -116,7 +107,6 @@ surprisal では大きいモデルほど読み時間への当てはまりが悪�
 - **Giulianelli, Opedal, Cotterell (2024):** 英語の小説から取った 1,726 の標的語と文脈の組で検証した。N400 と LAN では information value、P600 と EPNP では surprisal が最も強く、予測しやすさの評定と読み時間では surprisal が最良だった（"Generalized Measures of Anticipation and Responsivity in Online Language Processing", Findings of EMNLP 2024, pp. 11648–11669）([ACL Anthology](https://aclanthology.org/2024.findings-emnlp.682/))。
 - **Michaelov, Bardolph, Van Petten, Bergen, Coulson (2024):** GPT-3 の surprisal は、単語ベクトルの意味の類似度や cloze 確率より N400 をよく説明した（"Strong Prediction: Language Model Surprisal Explains Multiple N400 Effects", Neurobiology of Language）([PMC](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC11025652/))。
 - **similarity-adjusted surprisal（Meister et al. 2024）:** 埋め込みの類似度を使った版は、Natural Stories と Dundee では surprisal を超える予測力を加えたが、Provo と Brown では加えなかった。
-- **Giulianelli, Wallbridge, Cotterell, Fernández, "Incremental Alternative Sampling as a Lens into the Temporal and Representational Resolution of Linguistic Prediction":** PsyArXiv のプレプリント（doi 10.31234/osf.io/fhp84）。Journal of Memory and Language 148 (2026) に掲載されたという情報と、その結果は未確認である。
 
 ### 3.3 物語の評定
 
@@ -136,6 +126,7 @@ surprisal では大きいモデルほど読み時間への当てはまりが悪�
 - **Oh & Schuler (2023), "Why Does Surprisal From Larger Transformer-Based Language Models Provide a Poorer Fit to Human Reading Times?", TACL 11: 336–350** ([arXiv](https://arxiv.org/abs/2212.12131))
   - 大きいモデルの surprisal ほど、読み時間への当てはまりが悪い。原因は、固有名などの低頻度語を正確に予測しすぎることである。
 - **Oh & Schuler (2023), "Transformer-Based Language Model Surprisal Predicts Human Reading Times Best with About Two Billion Training Tokens", Findings of EMNLP 2023**
+  - 題のとおり、学習データが約20億トークンのモデルの surprisal が、読み時間に最もよく当てはまったと報告している。
 - **"The Inverse Scaling Effect of Pre-Trained Language Model Surprisal Is Not Due to Data Leakage", arXiv:2506.01172**
   - 著者名は未確認。学習データの漏れのないデータで学習した 28M・70M・162M のモデルでも、大きいモデルほど当てはまりが悪くなる傾向が再現された。
 - **Kuribayashi, Oseki, Brassard, Inui (2022), "Context Limitations Make Neural Language Models More Human-Like", EMNLP 2022, pp. 10421–10436** ([ACL Anthology](https://aclanthology.org/2022.emnlp-main.712/))
