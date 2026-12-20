@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Final
 
 import numpy as np
@@ -35,6 +36,28 @@ _LOGIT_SLICE: Final = 512
 """Positions per log-softmax step, to bound memory with a large vocabulary."""
 
 
+@dataclass(frozen=True)
+class LoadedLM:
+    model: PreTrainedModel
+    tokenizer: PreTrainedTokenizerBase
+    revision: str
+    """Commit SHA the weights were loaded from."""
+
+
+def load_causal_lm(model_id: str, *, revision: str, device: str, dtype: torch.dtype) -> LoadedLM:
+    """A causal LM and its tokenizer at the commit ``revision`` resolves to, in eval mode."""
+    resolved = resolve_revision(model_id, revision)
+    logger.info("loading %s at %s", model_id, resolved)
+    tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(model_id, revision=resolved)
+    with _no_safetensors_conversion():
+        model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(
+            model_id, revision=resolved, dtype=dtype, device_map=str(torch.device(device))
+        )
+    # transformers leaves eval() unannotated upstream; the call itself is fine.
+    model.eval()  # type: ignore[no-untyped-call]
+    return LoadedLM(model=model, tokenizer=tokenizer, revision=resolved)
+
+
 class HFSurprisalScorer:
     """Computes surprisal for documents of any length with one model revision and window."""
 
@@ -60,26 +83,16 @@ class HFSurprisalScorer:
                 f"window_size ({window_size})"
             )
 
-        self._resolved_revision = _resolve_revision(model_id, revision)
         self._device = torch.device(device)
         self._dtype = dtype
         self.window_size = window_size
         self.context_prefix = context_prefix
         self.batch_size = batch_size
 
-        logger.info("loading %s at %s", model_id, self._resolved_revision)
-        self._tokenizer: PreTrainedTokenizerBase = AutoTokenizer.from_pretrained(
-            model_id, revision=self._resolved_revision
-        )
-        with _no_safetensors_conversion():
-            self._model: PreTrainedModel = AutoModelForCausalLM.from_pretrained(
-                model_id,
-                revision=self._resolved_revision,
-                dtype=dtype,
-                device_map=str(self._device),
-            )
-        # transformers leaves eval() unannotated upstream; the call itself is fine.
-        self._model.eval()  # type: ignore[no-untyped-call]
+        loaded = load_causal_lm(model_id, revision=revision, device=device, dtype=dtype)
+        self._resolved_revision = loaded.revision
+        self._tokenizer = loaded.tokenizer
+        self._model = loaded.model
 
         max_positions = int(self._model.config.max_position_embeddings)
         if window_size > max_positions:
@@ -184,7 +197,7 @@ def _no_safetensors_conversion() -> Iterator[None]:
             os.environ[_CONVERSION_ENV] = previous
 
 
-def _resolve_revision(model_id: str, revision: str) -> str:
+def resolve_revision(model_id: str, revision: str) -> str:
     """The commit a branch name currently points at."""
     sha = model_info(model_id, revision=revision).sha
     if sha is None:
