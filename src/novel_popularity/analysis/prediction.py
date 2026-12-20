@@ -171,30 +171,34 @@ def author_bootstrap(
     *,
     n_boot: int,
     seed: int,
+    draws: range | None = None,
 ) -> pd.DataFrame:
-    """One row of :func:`estimate` per resample of authors with replacement. A resampled
-    author's copies keep one group, so they land in one fold."""
+    """One row of :func:`estimate` per resample of authors with replacement, for the resamples
+    numbered ``draws`` (all ``n_boot`` by default). A resampled author's copies keep one
+    group, so they land in one fold. Resample ``i`` is the same whichever range it is run in.
+    """
     labels = np.unique(groups)
     rows_of = {int(label): np.flatnonzero(groups == label) for label in labels}
-    draws: list[dict[str, float]] = []
-    for child in np.random.SeedSequence(seed).spawn(n_boot):
-        draw_seed, estimate_seed = child.spawn(2)
+    children = np.random.SeedSequence(seed).spawn(n_boot)
+    results: list[dict[str, float]] = []
+    for i in draws if draws is not None else range(n_boot):
+        draw_seed, estimate_seed = children[i].spawn(2)
         drawn = np.random.default_rng(draw_seed).choice(labels, size=len(labels), replace=True)
         rows = np.concatenate([rows_of[int(label)] for label in drawn])
         resampled = {m: f[rows] for m, f in features.items()}
-        draws.append(
-            estimate(
-                covariates[rows],
-                resampled,
-                y[rows],
-                groups[rows],
-                params,
-                int(estimate_seed.generate_state(1)[0]),
-            )
+        result = estimate(
+            covariates[rows],
+            resampled,
+            y[rows],
+            groups[rows],
+            params,
+            int(estimate_seed.generate_state(1)[0]),
         )
-    return pd.DataFrame(draws)
+        results.append({"draw": i, **result})
+    return pd.DataFrame(results)
 
 
 def percentile_interval(draws: pd.DataFrame, level: float = 0.95) -> pd.DataFrame:
     tail = (1 - level) / 2
-    return draws.quantile([tail, 1 - tail]).T.set_axis(["lower", "upper"], axis=1)
+    values = draws.drop(columns="draw", errors="ignore")
+    return values.quantile([tail, 1 - tail]).T.set_axis(["lower", "upper"], axis=1)

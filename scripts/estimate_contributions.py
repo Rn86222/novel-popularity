@@ -1,0 +1,144 @@
+"""Single, unique and shared contributions of each measure to predicting one popularity
+outcome, with author-bootstrap intervals and feature reliabilities (docs/research-plan.md).
+
+Writes estimate.json, bootstrap.parquet, intervals.csv, reliability.csv and
+feature_correlations.csv to outputs/estimates/<run>.
+
+rye run python scripts/estimate_contributions.py --features outputs/features/<run> \
+    --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> \
+    --inner-folds <n> --alphas <a> <a> ... --n-boot <N_boot> --seed <seed>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from pathlib import Path
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+from tqdm import tqdm
+
+from novel_popularity.analysis import (
+    MEASURES,
+    CVParams,
+    author_bootstrap,
+    covariate_table,
+    estimate,
+    feature_columns,
+    percentile_interval,
+    reliability,
+)
+from novel_popularity.config import ensure_dir, resolve_run, today
+
+logger = logging.getLogger(__name__)
+
+FloatArray = npt.NDArray[np.float64]
+
+BOOT_CHUNK = 25
+"""Resamples per saved file."""
+
+
+def outcome(
+    books: pd.DataFrame, name: str, min_ratings: int | None
+) -> tuple[pd.DataFrame, FloatArray]:
+    """The books the outcome is defined for, and log(1 + ratings) or the mean rating."""
+    if name == "ratings_count":
+        return books, np.log1p(books["ratings_count"].to_numpy(np.float64))
+    if min_ratings is None:
+        raise ValueError("the mean rating needs --min-ratings")
+    kept = books[books["ratings_count"] >= min_ratings]
+    return kept, kept["average_rating"].to_numpy(np.float64)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--features", type=Path, required=True)
+    parser.add_argument("--outcome", choices=["ratings_count", "average_rating"], required=True)
+    parser.add_argument("--min-ratings", type=int, default=None, help="n_min, for average_rating")
+    parser.add_argument("--folds", type=int, required=True, help="G")
+    parser.add_argument("--repeats", type=int, required=True, help="C")
+    parser.add_argument("--inner-folds", type=int, required=True)
+    parser.add_argument("--alphas", type=float, nargs="+", required=True)
+    parser.add_argument("--n-boot", type=int, required=True, help="N_boot, at least 1000")
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--date", default=today())
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.n_boot < 1000:
+        parser.error("docs/research-plan.md asks for at least 1000 bootstrap resamples")
+
+    params = CVParams(
+        n_folds=args.folds,
+        n_repeats=args.repeats,
+        n_inner_folds=args.inner_folds,
+        alphas=tuple(args.alphas),
+    )
+    books, target = outcome(
+        pd.read_parquet(args.features / "books.parquet"), args.outcome, args.min_ratings
+    )
+    covariates = covariate_table(books).to_numpy(np.float64)
+    features = {m: books[feature_columns(m)].to_numpy(np.float64) for m in MEASURES}
+    groups = pd.factorize(books["author"])[0].astype(np.int64)
+
+    run = resolve_run(
+        "estimates",
+        {
+            "features_run": args.features.name,
+            "outcome": args.outcome,
+            "min_ratings": args.min_ratings,
+            **{k: list(v) if isinstance(v, tuple) else v for k, v in vars(params).items()},
+            "n_boot": args.n_boot,
+            "seed": args.seed,
+        },
+        (args.features.name.split("_", 1)[1], args.outcome),
+        date=args.date,
+    ).save()
+    destination = ensure_dir(run.directory)
+    logger.info("%d books by %d authors", len(books), len(np.unique(groups)))
+
+    estimate_seed, bootstrap_seed = (
+        int(child.generate_state(1)[0]) for child in np.random.SeedSequence(args.seed).spawn(2)
+    )
+    point = estimate(covariates, features, target, groups, params, estimate_seed)
+    (destination / "estimate.json").write_text(json.dumps(point, indent=1), encoding="utf-8")
+
+    # Saved in chunks, so an interrupted run keeps the resamples it finished.
+    chunks = ensure_dir(destination / "bootstrap")
+    for start in tqdm(range(0, args.n_boot, BOOT_CHUNK), desc="bootstrap", unit="chunk"):
+        path = chunks / f"{start:06d}.parquet"
+        if path.exists():
+            continue
+        author_bootstrap(
+            covariates,
+            features,
+            target,
+            groups,
+            params,
+            n_boot=args.n_boot,
+            seed=bootstrap_seed,
+            draws=range(start, min(start + BOOT_CHUNK, args.n_boot)),
+        ).to_parquet(path, index=False)
+    draws = pd.concat([pd.read_parquet(p) for p in sorted(chunks.glob("*.parquet"))])
+    draws.to_parquet(destination / "bootstrap.parquet", index=False)
+    intervals = percentile_interval(draws)
+    intervals.insert(0, "estimate", pd.Series(point))
+    intervals.to_csv(destination / "intervals.csv")
+
+    halves = pd.read_parquet(args.features / "halves.parquet")
+    kept = halves[halves["text_id"].isin(books["text_id"])]
+    first = kept[kept["half"] == 1].set_index("text_id").sort_index()
+    second = kept[kept["half"] == 2].set_index("text_id").sort_index()
+    reliability(first.drop(columns="half"), second.drop(columns="half")).to_csv(
+        destination / "reliability.csv", header=["reliability"]
+    )
+    columns = [c for m in MEASURES for c in feature_columns(m)]
+    books[columns].corr().to_csv(destination / "feature_correlations.csv")
+    logger.info("wrote %s", destination)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
