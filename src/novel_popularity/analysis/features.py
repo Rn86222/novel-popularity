@@ -1,0 +1,73 @@
+"""Per-book shape features and the level and spread of each measure (docs/research-plan.md)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from novel_popularity.analysis.shape import ShapeParams, shape_features, spearman_brown
+from novel_popularity.measures.length import LENGTH_ADJUSTED, length_residuals
+
+MEASURES = ("s_tok", "s_sem", "h_tok", "h_sem", "u")
+SHAPE_NAMES = ("V", "R", "M")
+
+
+def feature_columns(measure: str) -> list[str]:
+    return [f"{measure}_{name}" for name in SHAPE_NAMES]
+
+
+def book_rng(seed: int, text_id: int, stream: int = 0) -> np.random.Generator:
+    """One generator per book, so a book's features do not depend on which others are run."""
+    return np.random.default_rng(np.random.SeedSequence([seed, text_id, stream]))
+
+
+def book_features(
+    sentences: pd.DataFrame, params: ShapeParams, rng: np.random.Generator
+) -> dict[str, float]:
+    """Shape features of every measure, from one book's measured sentences in text order.
+
+    ``sentences`` has ``tau``, ``n_tokens`` and one column per measure.
+    """
+    positions = sentences["tau"].to_numpy(np.float64)
+    n_tokens = sentences["n_tokens"].to_numpy(np.int64)
+    result: dict[str, float] = {}
+    for measure in MEASURES:
+        values = sentences[measure].to_numpy(np.float64)
+        if measure in LENGTH_ADJUSTED:
+            values = length_residuals(values, n_tokens)
+        shape = shape_features(values, positions, params, rng)
+        for name, value in zip(
+            feature_columns(measure),
+            (shape.swing, shape.reversals, shape.reversal_size),
+            strict=True,
+        ):
+            result[name] = value
+    return result
+
+
+def level_and_spread(sentences: pd.DataFrame) -> dict[str, float]:
+    """Mean and standard deviation of each measure before the length adjustment."""
+    result: dict[str, float] = {}
+    for measure in MEASURES:
+        values = sentences[measure].to_numpy(np.float64)
+        result[f"{measure}_mean"] = float(values.mean())
+        result[f"{measure}_sd"] = float(values.std())
+    return result
+
+
+def half_features(
+    sentences: pd.DataFrame, params: ShapeParams, seed: int, text_id: int
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Features from every other measured sentence, starting with the first and the second."""
+    return (
+        book_features(sentences.iloc[0::2], params, book_rng(seed, text_id, 1)),
+        book_features(sentences.iloc[1::2], params, book_rng(seed, text_id, 2)),
+    )
+
+
+def reliability(first: pd.DataFrame, second: pd.DataFrame) -> pd.Series:
+    """Spearman-Brown reliability of each column, from its correlation across books."""
+    columns = [c for c in first.columns if c in second.columns]
+    return pd.Series(
+        {c: spearman_brown(float(np.corrcoef(first[c], second[c])[0, 1])) for c in columns}
+    )
