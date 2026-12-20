@@ -1,4 +1,4 @@
-"""Sum token surprisal over sentences, paragraphs and chapters; see docs/PIPELINE.md.
+"""Sum token surprisal over sentences, paragraphs and chapters; see docs/pipeline.md.
 
 rye run python scripts/aggregate_units.py outputs/scores/<run>
 """

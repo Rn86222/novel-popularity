@@ -1,4 +1,4 @@
-"""Copy the HTML of every candidate Gutenberg novel from the rsync mirror; see docs/PIPELINE.md.
+"""Copy the HTML of every candidate Gutenberg novel from the rsync mirror; see docs/pipeline.md.
 
 Selection reads the body of every candidate, so all of them are fetched before any draw.
 """

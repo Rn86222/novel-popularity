@@ -1,4 +1,4 @@
-"""How much a short context and the window's first token shift surprisal; see docs/FINDINGS.md.
+"""How a short context and the window's first token shift surprisal; see docs/measurement-log.md.
 
 The same 64 target tokens are scored after contexts of several lengths, with nothing, ``<s>``
 or ``<|endoftext|>`` before the context. Results go to outputs/measurements/context_bias/.

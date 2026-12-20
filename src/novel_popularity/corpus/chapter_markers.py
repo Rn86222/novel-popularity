@@ -1,7 +1,7 @@
 """Whether a line of text marks the start of a chapter, after Chapter Captor's regex rules.
 
 Pethe et al. (2020), ``header-annotation/regex_util.py`` in github.com/sbu-dsl/chapter-captor
-(MIT): a description word, then a number, then an optional title. See docs/PIPELINE.md.
+(MIT): a description word, then a number, then an optional title. See docs/pipeline.md.
 """
 
 from __future__ import annotations

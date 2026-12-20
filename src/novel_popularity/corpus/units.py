@@ -6,7 +6,7 @@ import re
 from typing import Final
 
 MIN_UNIT_CHARS: Final = 10
-"""Shorter unspaced units without sentence-final punctuation are dropped. See docs/PIPELINE.md."""
+"""Shorter unspaced units without sentence-final punctuation are dropped. See docs/pipeline.md."""
 
 _UNSPACED: Final = re.compile(
     r"[぀-ヿ"  # hiragana, katakana

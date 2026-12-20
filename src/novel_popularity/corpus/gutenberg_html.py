@@ -1,6 +1,6 @@
 """The narrative body of a Project Gutenberg HTML book, as chapters of paragraphs.
 
-Rules and their grounds are in docs/PIPELINE.md.
+Rules and their grounds are in docs/pipeline.md.
 """
 
 from __future__ import annotations

@@ -28,7 +28,7 @@ CATALOGUE_NAME: Final = "merged_combined_2022_title.csv"
 """The catalogue ``list_person_all_extended``, with the 2022 access ranking joined."""
 
 MIN_CHARS: Final = 20_000
-"""Works shorter than this are not drawn. Not yet justified; see docs/PIPELINE.md."""
+"""Works shorter than this are not drawn. Not yet justified; see docs/pipeline.md."""
 
 _RUBY: Final = re.compile(r"《[^》]*》")
 _ANNOTATION: Final = re.compile(r"(?<!※)［＃[^［］]*］")

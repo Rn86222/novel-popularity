@@ -1,4 +1,4 @@
-"""Token surprisal summed over sentences, paragraphs or chapters; see docs/PIPELINE.md."""
+"""Token surprisal summed over sentences, paragraphs or chapters; see docs/pipeline.md."""
 
 from __future__ import annotations
 

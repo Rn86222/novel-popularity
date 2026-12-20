@@ -1,4 +1,4 @@
-"""Match every selected Gutenberg novel to a Goodreads work; see docs/FINDINGS.md.
+"""Match every selected Gutenberg novel to a Goodreads work; see docs/measurement-log.md.
 
 Writes one row per selected book, matched or not, to outputs/goodreads/<run>/matches.parquet.
 

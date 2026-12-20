@@ -6,11 +6,10 @@
 
 ## 文書
 
-- [docs/PIPELINE.md](docs/PIPELINE.md) — surprisal の系列の作り方と、各段の設定をどう決めたか
-- [docs/FINDINGS.md](docs/FINDINGS.md) — 日付順の作業ログ
-- [docs/REFERENCES.md](docs/REFERENCES.md) — 先行研究と、実装が使う手法の出典
-- [docs/EXPERIMENT.md](docs/EXPERIMENT.md) — 研究の問い・仮説と、それを検証する実験
-- [docs/SENTENCE_SURPRISAL_LITERATURE.md](docs/SENTENCE_SURPRISAL_LITERATURE.md) — 文などの単位の surprisal を測る手法の文献調査
+- [docs/pipeline.md](docs/pipeline.md) — surprisal の系列の作り方と、各段の設定をどう決めたか
+- [docs/measurement-log.md](docs/measurement-log.md) — 測定と結果の日付順の記録
+- [docs/references.md](docs/references.md) — 先行研究と、実装が使う手法の出典
+- [docs/research-plan.md](docs/research-plan.md) — 研究の問い・仮説と、それを検証する実験
 - [CLAUDE.md](CLAUDE.md) — 開発規約
 
 ## セットアップ
@@ -43,7 +42,7 @@ rye run test        # pytest（GPU テストは除外）
 rye run check       # lint + typecheck + test
 rye run test -m gpu # 実モデルを使う統合テスト
 
-# surprisal の系列を作る（詳細は docs/PIPELINE.md）
+# surprisal の系列を作る（詳細は docs/pipeline.md）
 rye run python scripts/fetch_gutenberg_html.py   # 選択の候補すべての HTML を rsync ミラーから取得
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200 --prose-only
 rye run python scripts/compute_surprisal.py --corpus aozora --model <HF の id> --n-books 200

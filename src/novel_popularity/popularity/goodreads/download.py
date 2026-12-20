@@ -1,6 +1,6 @@
 """Fetch the UCSD Goodreads Book Graph dumps from the lab's HTTP mirror.
 
-The dataset authors require citations; see docs/REFERENCES.md.
+The dataset authors require citations; see docs/references.md.
 """
 
 from __future__ import annotations
