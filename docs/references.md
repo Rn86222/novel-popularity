@@ -186,5 +186,4 @@ surprisal では大きいモデルほど読み時間への当てはまりが悪�
 - **意味的類似度で調整した surprisal:** Meister, Giulianelli, Pimentel (2024)（2.3節）。
 - **UID の仮の定義（文の中の surprisal の分散）:** Meister et al. (2021)（2.1節）。
 - **文の埋め込み:** Reimers & Gurevych (2019), "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks", EMNLP-IJCNLP 2019。書誌は一次資料で未確認である。
-- **記憶の程度:** Min-K% Prob（Shi et al.、4.2節）。
 - **多重比較の補正:** Holm (1979), "A Simple Sequentially Rejective Multiple Test Procedure", Scandinavian Journal of Statistics 6(2): 65–70。書誌は一次資料で未確認である。
