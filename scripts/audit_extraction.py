@@ -66,7 +66,8 @@ def audit(text_id: int) -> dict[str, object]:
     lost_before = sum(len(p) for p, k in zip(prose[:first], in_body[:first], strict=True) if not k)
     lost_after = sum(len(p) for p, k in zip(prose[last + 1 :], in_body[last + 1 :], strict=True))
     lost_inside = sum(
-        len(p) for p, k in zip(prose[first : last + 1], in_body[first : last + 1], strict=True)
+        len(p)
+        for p, k in zip(prose[first : last + 1], in_body[first : last + 1], strict=True)
         if not k
     )
     text = "\n".join(kept)
