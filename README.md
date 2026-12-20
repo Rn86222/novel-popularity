@@ -9,6 +9,7 @@
 - [docs/PIPELINE.md](docs/PIPELINE.md) — surprisal の系列の作り方と、各段の設定をどう決めたか
 - [docs/FINDINGS.md](docs/FINDINGS.md) — 日付順の作業ログ
 - [docs/REFERENCES.md](docs/REFERENCES.md) — 先行研究と、実装が使う手法の出典
+- [docs/SENTENCE_SURPRISAL_LITERATURE.md](docs/SENTENCE_SURPRISAL_LITERATURE.md) — 文などの単位の surprisal を測る手法の文献調査
 - [CLAUDE.md](CLAUDE.md) — 開発規約
 
 ## セットアップ
