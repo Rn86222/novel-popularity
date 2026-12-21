@@ -252,6 +252,7 @@ def main() -> int:
         "n_continuations": args.n_continuations,
         "max_new_tokens": args.max_new_tokens,
         "sampling": "ancestral, temperature 1",
+        "sample_seeds": "one generator per sample, from (seed, text_id, sentence, sample)",
         **embedder.settings,
         "segmentation": segmenter.settings,
         "seed": args.seed,
