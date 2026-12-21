@@ -57,7 +57,7 @@ rye run python scripts/match_goodreads.py --min-words <n> [--max-words <n>]   # 
 rye run python scripts/audit_matches.py outputs/goodreads/<run> --n <n> --seed <seed>   # 照合を読んで確かめるための標本と印を書き出す
 
 # docs/research-plan.md の実験（引数は計画の記号に対応する。未定の値に既定値は置いていない）
-rye run python scripts/measure_sentences.py --matches <matches.parquet> --prose-run <slug> --min-words <W_min> --max-words <W_max> --model <p_theta> --dtype <dtype> --context-tokens <L> --n-sentences <m> --n-continuations <K> --max-new-tokens <T_max> --embedder <e> --embedder-max-length <n> --batch-size <n> --seed <seed>   # 文ごとの5つの量（GPU、再開可）
+rye run python scripts/measure_sentences.py --matches <matches.parquet> --prose-run <slug> --min-words <W_min> --max-words <W_max> --model <p_theta> --dtype <dtype> --context-tokens <L> --n-sentences <m> --n-continuations <K> --max-new-tokens <T_max> --embedder <e> --batch-size <n> --seed <seed>   # 文ごとの5つの量（GPU、再開可）
 rye run python scripts/build_features.py --measures outputs/sentence_measures/<run> --n-bins <B> --smoothing-width <w> --reversal-threshold <delta> --n-permutations <P> --seed <seed>   # 本ごとの系列の形の特徴量と二分割の特徴量
 rye run python scripts/estimate_contributions.py --features outputs/features/<run> --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> --inner-folds <n> --alphas <a> ... --n-boot <N_boot> --seed <seed>   # 単独・独自・重なりの寄与と信頼区間（再開可）
 ```

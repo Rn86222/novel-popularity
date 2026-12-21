@@ -6,8 +6,8 @@ from .selection import (
     sentence_token_ranges,
 )
 from .semantic import (
-    HFMeanPoolingEmbedder,
     SemanticMeasures,
+    SentenceEmbedder,
     first_sentence,
     sample_continuations,
     sample_seed,
@@ -20,8 +20,8 @@ from .token import TokenMeasures, measure_sentences, summarise, token_surprisal_
 
 __all__ = [
     "LENGTH_ADJUSTED",
-    "HFMeanPoolingEmbedder",
     "SemanticMeasures",
+    "SentenceEmbedder",
     "TokenMeasures",
     "first_sentence",
     "first_with_full_context",

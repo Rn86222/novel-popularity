@@ -5,8 +5,8 @@ already written is skipped, so an interrupted run resumes where it stopped.
 
 rye run python scripts/measure_sentences.py --matches <matches.parquet> --prose-run <slug> \
     --min-words <n> --max-words <n> --model <HF id> --context-tokens <L> --n-sentences <m> \
-    --n-continuations <K> --max-new-tokens <T_max> --embedder <HF id> \
-    --embedder-max-length <n> --batch-size <n> --seed <seed>
+    --n-continuations <K> --max-new-tokens <T_max> --embedder <HF id> --batch-size <n> \
+    --seed <seed>
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from tqdm import tqdm
 from novel_popularity.config import ensure_dir, output_dir, resolve_run, today
 from novel_popularity.corpus import SaTSegmenter
 from novel_popularity.measures import (
-    HFMeanPoolingEmbedder,
+    SentenceEmbedder,
     first_sentence,
     first_with_full_context,
     measure_sentences,
@@ -77,7 +77,7 @@ def measure_book(
     stored: StoredProse,
     lm: LoadedLM,
     segmenter: SaTSegmenter,
-    embedder: HFMeanPoolingEmbedder,
+    embedder: SentenceEmbedder,
     args: argparse.Namespace,
     device: torch.device,
 ) -> pd.DataFrame | None:
@@ -151,9 +151,8 @@ def main() -> int:
     parser.add_argument("--n-sentences", type=int, required=True, help="m")
     parser.add_argument("--n-continuations", type=int, required=True, help="K")
     parser.add_argument("--max-new-tokens", type=int, required=True, help="T_max")
-    parser.add_argument("--embedder", required=True, help="e, mean-pooled")
+    parser.add_argument("--embedder", required=True, help="e, a Sentence Transformers model")
     parser.add_argument("--embedder-revision", default="main")
-    parser.add_argument("--embedder-max-length", type=int, required=True)
     parser.add_argument("--batch-size", type=int, required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", default="cuda")
@@ -169,12 +168,11 @@ def main() -> int:
         args.model, revision=args.revision, device=args.device, dtype=getattr(torch, args.dtype)
     )
     embedder_revision = resolve_revision(args.embedder, args.embedder_revision)
-    embedder = HFMeanPoolingEmbedder(
+    embedder = SentenceEmbedder(
         args.embedder,
         revision=embedder_revision,
         device=args.device,
         batch_size=args.n_continuations + 1,
-        max_length=args.embedder_max_length,
     )
     segmenter = SaTSegmenter(device=args.device)
 
@@ -192,10 +190,7 @@ def main() -> int:
         "n_continuations": args.n_continuations,
         "max_new_tokens": args.max_new_tokens,
         "sampling": "ancestral, temperature 1",
-        "embedder": args.embedder,
-        "embedder_revision": embedder_revision,
-        "embedder_pooling": "mean",
-        "embedder_max_length": args.embedder_max_length,
+        **embedder.settings,
         "segmentation": segmenter.settings,
         "seed": args.seed,
     }

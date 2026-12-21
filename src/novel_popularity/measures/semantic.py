@@ -100,38 +100,29 @@ def sample_seed(seed: int, text_id: int, sentence: int) -> int:
     return int(state[0] >> np.uint64(1))
 
 
-class HFMeanPoolingEmbedder:
-    """Mean of the last hidden states over a sentence's tokens, normalised to unit length."""
+class SentenceEmbedder:
+    """A Sentence Transformers model, used as its configuration says (pooling, normalisation,
+    default prompt), with the result normalised to unit length."""
 
-    def __init__(
-        self, model_id: str, *, revision: str, device: str, batch_size: int, max_length: int
-    ) -> None:
-        from transformers import AutoModel, AutoTokenizer
+    def __init__(self, model_id: str, *, revision: str, device: str, batch_size: int) -> None:
+        from sentence_transformers import SentenceTransformer
 
-        self.model_id = model_id
-        self.revision = revision
-        self._device = torch.device(device)
+        self._model = SentenceTransformer(model_id, revision=revision, device=device)
         self._batch_size = batch_size
-        self._max_length = max_length
-        self._tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
-        self._model = AutoModel.from_pretrained(model_id, revision=revision).to(self._device)
-        self._model.eval()
+        self.settings: dict[str, object] = {
+            "embedder": model_id,
+            "embedder_revision": revision,
+            "embedder_modules": [repr(module) for module in self._model],
+            "embedder_default_prompt": self._model.default_prompt_name,
+            "embedder_max_seq_length": self._model.max_seq_length,
+        }
 
     def __call__(self, sentences: Sequence[str]) -> Embeddings:
-        rows: list[npt.NDArray[np.float64]] = []
-        for start in range(0, len(sentences), self._batch_size):
-            batch = list(sentences[start : start + self._batch_size])
-            encoded = self._tokenizer(
-                batch,
-                padding=True,
-                truncation=True,
-                max_length=self._max_length,
-                return_tensors="pt",
-            ).to(self._device)
-            with torch.inference_mode():
-                hidden = self._model(**encoded).last_hidden_state.float()
-            mask = encoded["attention_mask"].unsqueeze(-1).float()
-            pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1.0)
-            pooled = torch.nn.functional.normalize(pooled, dim=-1)
-            rows.append(pooled.double().cpu().numpy())
-        return np.concatenate(rows, axis=0)
+        embedded = self._model.encode(
+            list(sentences),
+            batch_size=self._batch_size,
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
+        return np.asarray(embedded, dtype=np.float64)
