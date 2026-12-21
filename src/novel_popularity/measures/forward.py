@@ -3,6 +3,7 @@ continuations (docs/research-plan.md)."""
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -24,7 +25,6 @@ class CausalLM(Protocol):
 class KVCache(Protocol):
     """The parts of a Hugging Face ``Cache`` used here."""
 
-    def crop(self, tokens_to_remove: int) -> None: ...
     def batch_repeat_interleave(self, repeats: int) -> None: ...
     def batch_select_indices(self, indices: torch.Tensor) -> None: ...
 
@@ -51,57 +51,66 @@ def measure_and_sample(
 ) -> list[SentenceResult]:
     """Token measures of ``sentences`` and ``n_samples`` continuations of each one's context.
 
-    Each context is read once: the cache of that read is cut back to the context and
-    copied for the samples. Samples are drawn at temperature 1, each sentence's from its own
-    generator, and a sample stops when ``is_done`` says so or at ``max_new_tokens``.
+    Each context is read once and its cache copied: one copy reads on through the sentence,
+    the other is repeated for the samples. Samples are drawn at temperature 1, each sentence's
+    from its own generator, and a sample stops when ``is_done`` says so or at
+    ``max_new_tokens``.
     """
     if len(generators) != len(sentences):
         raise ValueError("one generator per sentence")
     ids = torch.from_numpy(token_ids.astype(np.int64))
-    pieces = []
     for i in sentences:
         if ranges[i, 0] < context_tokens:
             raise ValueError(f"sentence {i} has fewer than {context_tokens} tokens before it")
         if ranges[i, 1] == ranges[i, 0]:
             raise ValueError(f"sentence {i} owns no tokens")
-        pieces.append(ids[ranges[i, 0] - context_tokens : ranges[i, 1]])
-    width = max(len(piece) for piece in pieces)
-    padded = torch.zeros((len(pieces), width), dtype=torch.int64)
-    mask = torch.zeros((len(pieces), width), dtype=torch.int64)
-    for row, piece in enumerate(pieces):
-        padded[row, : len(piece)] = piece
-        mask[row, : len(piece)] = 1
+    contexts = torch.stack([ids[ranges[i, 0] - context_tokens : ranges[i, 0]] for i in sentences])
+    targets = [ids[ranges[i, 0] : ranges[i, 1]] for i in sentences]
 
-    # Every row starts with its context, so the logits from the context's last position on
-    # share one slice; position 0 of that slice predicts the sentence's first token.
-    keep = torch.arange(context_tokens - 1, width - 1, device=device)
     with torch.inference_mode():
-        output = model(
-            input_ids=padded.to(device),
-            attention_mask=mask.to(device),
-            logits_to_keep=keep,
-            use_cache=True,
-        )
-    logits: torch.Tensor = output.logits  # type: ignore[attr-defined]  # HF ModelOutput
-    cache: KVCache = output.past_key_values  # type: ignore[attr-defined]
-    token = []
-    for row, piece in enumerate(pieces):
-        n_tokens = len(piece) - context_tokens
-        surprisal, entropy = token_surprisal_and_entropy(
-            logits[row, :n_tokens], piece[context_tokens:].to(device)
-        )
-        token.append(summarise(surprisal, entropy))
+        read = model(input_ids=contexts.to(device), use_cache=True, logits_to_keep=1)
+    first: torch.Tensor = read.logits[:, -1]  # type: ignore[attr-defined]  # HF ModelOutput
+    cache: KVCache = read.past_key_values  # type: ignore[attr-defined]
 
-    # Positions after the context are only padding or the sentence itself.
-    if width > context_tokens:
-        cache.crop(-(width - context_tokens))
+    token = _token_measures(model, copy.deepcopy(cache), first, targets, context_tokens, device)
     cache.batch_repeat_interleave(n_samples)
-    probs = torch.softmax(logits[:, 0].float(), dim=-1).repeat_interleave(n_samples, dim=0)
+    probs = torch.softmax(first.float(), dim=-1).repeat_interleave(n_samples, dim=0)
     drawn = _sample(model, cache, probs, n_samples, max_new_tokens, generators, is_done, device)
     return [
         SentenceResult(token=t, continuations=drawn[s * n_samples : (s + 1) * n_samples])
         for s, t in enumerate(token)
     ]
+
+
+def _token_measures(
+    model: CausalLM,
+    cache: KVCache,
+    first: torch.Tensor,
+    targets: list[torch.Tensor],
+    context_tokens: int,
+    device: torch.device,
+) -> list[TokenMeasures]:
+    """Read each sentence after its context; ``first`` predicts each sentence's first token."""
+    width = max(len(target) for target in targets)
+    padded = torch.zeros((len(targets), width), dtype=torch.int64)
+    mask = torch.ones((len(targets), context_tokens + width), dtype=torch.int64)
+    for row, target in enumerate(targets):
+        padded[row, : len(target)] = target
+        mask[row, context_tokens + len(target) :] = 0
+    with torch.inference_mode():
+        output = model(
+            input_ids=padded.to(device),
+            attention_mask=mask.to(device),
+            past_key_values=cache,
+            use_cache=True,
+        )
+    logits: torch.Tensor = output.logits  # type: ignore[attr-defined]
+    results = []
+    for row, target in enumerate(targets):
+        predicting = torch.cat([first[row : row + 1], logits[row, : len(target) - 1]])
+        surprisal, entropy = token_surprisal_and_entropy(predicting, target.to(device))
+        results.append(summarise(surprisal, entropy))
+    return results
 
 
 def _sample(

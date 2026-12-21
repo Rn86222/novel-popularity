@@ -68,9 +68,6 @@ class _Cache:
     def __init__(self, rows: int) -> None:
         self.rows = rows
 
-    def crop(self, tokens_to_remove: int) -> None:
-        assert tokens_to_remove < 0
-
     def batch_repeat_interleave(self, repeats: int) -> None:
         self.rows *= repeats
 
@@ -98,8 +95,8 @@ class _NextIdModel:
             assert cache.rows == input_ids.shape[0]
             return SimpleNamespace(logits=logits, past_key_values=cache)
         keep = kwargs["logits_to_keep"]
-        assert isinstance(keep, torch.Tensor)
-        return SimpleNamespace(logits=logits[:, keep], past_key_values=_Cache(input_ids.shape[0]))
+        assert isinstance(keep, int)
+        return SimpleNamespace(logits=logits[:, -keep:], past_key_values=_Cache(input_ids.shape[0]))
 
 
 TOKEN_IDS = np.arange(20, dtype=np.int32)
