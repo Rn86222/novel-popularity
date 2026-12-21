@@ -123,7 +123,12 @@ def measure_book(
     selected = [int(i) for i in chosen if 0 < lengths[i] <= room]
     rows = []
     timer = StageTimer()
-    for batch_start in range(0, len(selected), args.batch_size):
+    for batch_start in tqdm(
+        range(0, len(selected), args.batch_size),
+        desc=f"{stored.text_id}",
+        unit="batch",
+        leave=False,
+    ):
         batch = selected[batch_start : batch_start + args.batch_size]
         results = measure_and_sample(
             lm.model,
