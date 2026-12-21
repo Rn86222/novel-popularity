@@ -12,7 +12,7 @@ import torch
 from novel_popularity.corpus.prose import Span
 from novel_popularity.measures import (
     SentenceResult,
-    first_sentence,
+    first_sentences,
     first_with_full_context,
     length_residuals,
     measure_and_sample,
@@ -169,8 +169,8 @@ def _split_at_full_stops(paragraphs: Sequence[str]) -> list[list[Span]]:
 
 
 def test_a_continuation_is_cut_at_its_first_sentence() -> None:
-    assert first_sentence("He ran. She", _split_at_full_stops) == "He ran."
-    assert first_sentence("\nHe ran\nShe left.", _split_at_full_stops) == "He ran"
+    continuations = ["He ran. She", "\nHe ran\nShe left.", "\n\n"]
+    assert first_sentences(continuations, _split_at_full_stops) == ["He ran.", "He ran", ""]
 
 
 def test_a_paragraph_is_finished_once_text_is_followed_by_a_newline() -> None:

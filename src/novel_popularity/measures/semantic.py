@@ -53,14 +53,19 @@ Splitter = Callable[[Sequence[str]], list[list[Span]]]
 """Sentence spans within each paragraph, as :class:`~novel_popularity.corpus.SaTSegmenter`."""
 
 
-def first_sentence(continuation: str, splitter: Splitter) -> str:
-    """The first sentence of a continuation; all of its first paragraph if none ends in it."""
-    paragraph = next((line for line in continuation.split("\n") if line.strip()), "")
-    if not paragraph:
-        return ""
-    spans = splitter([paragraph])[0]
-    start, end = spans[0]
-    return paragraph[start:end]
+def first_sentences(continuations: Sequence[str], splitter: Splitter) -> list[str]:
+    """The first sentence of each continuation; all of its first paragraph if none ends in
+    it. One call to ``splitter`` for all of them."""
+    paragraphs = [
+        next((line for line in text.split("\n") if line.strip()), "") for text in continuations
+    ]
+    filled = [k for k, paragraph in enumerate(paragraphs) if paragraph]
+    spans = splitter([paragraphs[k] for k in filled]) if filled else []
+    result = [""] * len(paragraphs)
+    for k, paragraph_spans in zip(filled, spans, strict=True):
+        start, end = paragraph_spans[0]
+        result[k] = paragraphs[k][start:end]
+    return result
 
 
 def paragraph_finished(continuation: str) -> bool:

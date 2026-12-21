@@ -15,7 +15,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import time
 from pathlib import Path
+
+# The sampling cache grows a little at every step; fixed-size blocks fragment under that and
+# reserve far more memory than is in use.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import numpy as np
 import pandas as pd
@@ -26,7 +32,7 @@ from novel_popularity.config import ensure_dir, output_dir, resolve_run, today
 from novel_popularity.corpus import SaTSegmenter
 from novel_popularity.measures import (
     SentenceEmbedder,
-    first_sentence,
+    first_sentences,
     first_with_full_context,
     measure_and_sample,
     paragraph_finished,
@@ -47,6 +53,19 @@ def books_to_measure(matches: Path, min_words: int, max_words: int) -> list[int]
     table = pd.read_parquet(matches, columns=["text_id", "match", "n_words"])
     chosen = table[(table["match"] == MATCHED) & table["n_words"].between(min_words, max_words)]
     return sorted(int(t) for t in chosen["text_id"])
+
+
+class StageTimer:
+    """Seconds spent in each stage, for choosing m and K from measured time."""
+
+    def __init__(self) -> None:
+        self.totals: dict[str, float] = {}
+        self._last = time.perf_counter()
+
+    def lap(self, stage: str) -> None:
+        now = time.perf_counter()
+        self.totals[stage] = round(self.totals.get(stage, 0.0) + now - self._last, 1)
+        self._last = now
 
 
 def one_preprocessing(runs: list[Path]) -> str:
@@ -103,6 +122,7 @@ def measure_book(
         )
     selected = [int(i) for i in chosen if 0 < lengths[i] <= room]
     rows = []
+    timer = StageTimer()
     for batch_start in range(0, len(selected), args.batch_size):
         batch = selected[batch_start : batch_start + args.batch_size]
         results = measure_and_sample(
@@ -122,11 +142,19 @@ def measure_book(
             is_done=lambda row: is_done(lm, row),
             device=device,
         )
-        for i, result in zip(batch, results, strict=True):
+        timer.lap("lm")
+        k = args.n_continuations
+        cut = first_sentences(
+            [decode(lm, row) for result in results for row in result.continuations], segmenter
+        )
+        timer.lap("sat")
+        sentences = [stored.text[spans[i][0] : spans[i][1]] for i in batch]
+        embedded = embedder([*sentences, *cut])
+        timer.lap("embed")
+        for n, (i, result) in enumerate(zip(batch, results, strict=True)):
             start, end = spans[i]
-            cut = [first_sentence(decode(lm, row), segmenter) for row in result.continuations]
-            embedded = embedder([stored.text[start:end], *cut])
-            semantic = semantic_measures(embedded[:1], embedded[1:])
+            samples = embedded[len(batch) + n * k : len(batch) + (n + 1) * k]
+            semantic = semantic_measures(embedded[n : n + 1], samples)
             rows.append(
                 {
                     "sentence": int(i),
@@ -138,9 +166,10 @@ def measure_book(
                     "u": result.token.u,
                     "s_sem": semantic.s_sem,
                     "h_sem": semantic.h_sem,
-                    "continuations": cut,
+                    "continuations": cut[n * k : (n + 1) * k],
                 }
             )
+    logger.info("%d: %d sentences, seconds by stage %s", stored.text_id, len(rows), timer.totals)
     table = pd.DataFrame(rows)
     table["tau"] = positions(spans, np.asarray(selected, dtype=np.int64), first, len(stored.text))
     table["text_chars"] = len(stored.text)

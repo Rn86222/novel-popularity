@@ -9,7 +9,7 @@ from .selection import (
 from .semantic import (
     SemanticMeasures,
     SentenceEmbedder,
-    first_sentence,
+    first_sentences,
     paragraph_finished,
     sample_seed,
     semantic_entropy,
@@ -25,7 +25,7 @@ __all__ = [
     "SentenceEmbedder",
     "SentenceResult",
     "TokenMeasures",
-    "first_sentence",
+    "first_sentences",
     "first_with_full_context",
     "length_residuals",
     "measure_and_sample",
