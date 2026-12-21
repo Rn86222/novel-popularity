@@ -211,6 +211,9 @@ def main() -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--limit", type=int, default=None, help="measure only the first n books")
+    parser.add_argument(
+        "--text-ids", type=int, nargs="+", default=None, help="measure only these books"
+    )
     parser.add_argument("--date", default=today())
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -268,7 +271,13 @@ def main() -> int:
     ).save()
     destination = ensure_dir(run.directory)
 
-    books = books_to_measure(args.matches, args.min_words, args.max_words)[: args.limit]
+    books = books_to_measure(args.matches, args.min_words, args.max_words)
+    if args.text_ids is not None:
+        outside = sorted(set(args.text_ids) - set(books))
+        if outside:
+            parser.error(f"not matched or outside the word range: {outside}")
+        books = sorted(args.text_ids)
+    books = books[: args.limit]
     pending = [t for t in books if not (destination / f"{t}.parquet").exists()]
     logger.info("%d of %d books to measure into %s", len(pending), len(books), destination)
     for text_id in tqdm(pending, desc="measuring", unit="book"):
