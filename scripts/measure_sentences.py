@@ -90,9 +90,18 @@ def measure_book(
     if first >= len(spans):
         logger.warning("%d has no sentence after %d tokens", stored.text_id, args.context_tokens)
         return None
-    selected = [
-        i for i in select_evenly(first, len(spans), args.n_sentences) if ranges[i, 1] > ranges[i, 0]
-    ]
+    room = int(lm.model.config.max_position_embeddings) - args.context_tokens
+    lengths = ranges[:, 1] - ranges[:, 0]
+    chosen = select_evenly(first, len(spans), args.n_sentences)
+    too_long = [int(i) for i in chosen if lengths[i] > room]
+    if too_long:
+        logger.warning(
+            "%d: %d sentences longer than the %d tokens left after the context are not measured",
+            stored.text_id,
+            len(too_long),
+            room,
+        )
+    selected = [int(i) for i in chosen if 0 < lengths[i] <= room]
     rows = []
     for batch_start in range(0, len(selected), args.batch_size):
         batch = selected[batch_start : batch_start + args.batch_size]
@@ -176,6 +185,11 @@ def main() -> int:
     lm = load_causal_lm(
         args.model, revision=args.revision, device=args.device, dtype=getattr(torch, args.dtype)
     )
+    max_positions = int(lm.model.config.max_position_embeddings)
+    if args.context_tokens + args.max_new_tokens > max_positions:
+        parser.error(
+            f"--context-tokens plus --max-new-tokens exceeds the model's {max_positions} positions"
+        )
     embedder_revision = resolve_revision(args.embedder, args.embedder_revision)
     embedder = SentenceEmbedder(
         args.embedder,
