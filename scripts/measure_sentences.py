@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 import torch
 from tqdm import tqdm
+from transformers import StaticCache
 
 from novel_popularity.config import ensure_dir, output_dir, resolve_run, today
 from novel_popularity.corpus import SaTSegmenter
@@ -109,7 +110,8 @@ def measure_book(
     if first >= len(spans):
         logger.warning("%d has no sentence after %d tokens", stored.text_id, args.context_tokens)
         return None
-    room = int(lm.model.config.max_position_embeddings) - args.context_tokens
+    max_positions = int(lm.model.config.max_position_embeddings)
+    room = max_positions - args.context_tokens
     lengths = ranges[:, 1] - ranges[:, 0]
     chosen = select_evenly(first, len(spans), args.n_sentences)
     too_long = [int(i) for i in chosen if lengths[i] > room]
@@ -138,11 +140,13 @@ def measure_book(
             context_tokens=args.context_tokens,
             n_samples=args.n_continuations,
             max_new_tokens=args.max_new_tokens,
+            new_cache=lambda: StaticCache(config=lm.model.config, max_cache_len=max_positions),
             generators=[
                 torch.Generator(device=device).manual_seed(
-                    sample_seed(args.seed, stored.text_id, int(i))
+                    sample_seed(args.seed, stored.text_id, int(i), k)
                 )
                 for i in batch
+                for k in range(args.n_continuations)
             ],
             is_done=lambda row: is_done(lm, row),
             device=device,

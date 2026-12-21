@@ -73,9 +73,10 @@ def paragraph_finished(continuation: str) -> bool:
     return "\n" in continuation.lstrip()
 
 
-def sample_seed(seed: int, text_id: int, sentence: int) -> int:
-    """A seed for one sentence's samples, so a resumed run draws the same ones."""
-    state = np.random.SeedSequence([seed, text_id, sentence]).generate_state(1, dtype=np.uint64)
+def sample_seed(seed: int, text_id: int, sentence: int, sample: int) -> int:
+    """A seed for one sampled continuation, so a resumed run draws the same ones."""
+    entropy = [seed, text_id, sentence, sample]
+    state = np.random.SeedSequence(entropy).generate_state(1, dtype=np.uint64)
     return int(state[0] >> np.uint64(1))
 
 

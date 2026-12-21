@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from itertools import pairwise
 from types import SimpleNamespace
 
@@ -62,17 +62,23 @@ def test_uniform_prediction_has_surprisal_and_entropy_log_v() -> None:
     assert entropy == pytest.approx([math.log(8)] * 2)
 
 
+class _Layer:
+    def __init__(self) -> None:
+        self.keys: torch.Tensor | None = None
+        self.values: torch.Tensor | None = None
+
+
 class _Cache:
-    """Tracks how many rows the model's cache would hold."""
+    """Holds one row per batch row, as the model's cache would."""
 
-    def __init__(self, rows: int) -> None:
-        self.rows = rows
+    def __init__(self) -> None:
+        self.layers = [_Layer()]
 
-    def batch_repeat_interleave(self, repeats: int) -> None:
-        self.rows *= repeats
-
-    def batch_select_indices(self, indices: torch.Tensor) -> None:
-        self.rows = len(indices)
+    @property
+    def rows(self) -> int:
+        keys = self.layers[0].keys
+        assert keys is not None
+        return keys.shape[0]
 
 
 class _NextIdModel:
@@ -90,13 +96,17 @@ class _NextIdModel:
             logits.zero_()
         else:
             logits.scatter_(-1, ((input_ids + 1) % self.vocab).unsqueeze(-1), 30.0)
-        cache = kwargs.get("past_key_values")
-        if isinstance(cache, _Cache):
-            assert cache.rows == input_ids.shape[0]
-            return SimpleNamespace(logits=logits, past_key_values=cache)
-        keep = kwargs["logits_to_keep"]
-        assert isinstance(keep, int)
-        return SimpleNamespace(logits=logits[:, -keep:], past_key_values=_Cache(input_ids.shape[0]))
+        cache = kwargs["past_key_values"]
+        assert isinstance(cache, _Cache)
+        layer = cache.layers[0]
+        if layer.keys is None:
+            layer.keys = torch.arange(input_ids.shape[0]).unsqueeze(-1).float()
+            layer.values = layer.keys.clone()
+            keep = kwargs["logits_to_keep"]
+            assert isinstance(keep, int)
+            return SimpleNamespace(logits=logits[:, -keep:])
+        assert cache.rows == input_ids.shape[0]
+        return SimpleNamespace(logits=logits)
 
 
 TOKEN_IDS = np.arange(20, dtype=np.int32)
@@ -104,7 +114,11 @@ RANGES = np.array([[0, 4], [4, 7], [7, 15], [15, 20]])
 
 
 def _run(
-    model: _NextIdModel, sentences: list[int], *, seed: int = 0, stop_after: int = 99
+    model: _NextIdModel,
+    sentences: list[int],
+    *,
+    seed: int = 0,
+    is_done: Callable[[list[int]], bool] = lambda row: False,
 ) -> list[SentenceResult]:
     return measure_and_sample(
         model,
@@ -114,8 +128,11 @@ def _run(
         context_tokens=4,
         n_samples=3,
         max_new_tokens=5,
-        generators=[torch.Generator().manual_seed(seed + i) for i in sentences],
-        is_done=lambda row: len(row) >= stop_after,
+        new_cache=_Cache,
+        generators=[
+            torch.Generator().manual_seed(seed + 10 * i + k) for i in sentences for k in range(3)
+        ],
+        is_done=is_done,
         device=torch.device("cpu"),
     )
 
@@ -134,15 +151,21 @@ def test_samples_continue_from_the_end_of_the_context() -> None:
 
 
 def test_a_sample_stops_when_it_is_done() -> None:
-    results = _run(_NextIdModel(32), [1, 2], stop_after=2)
+    results = _run(_NextIdModel(32), [1, 2], is_done=lambda row: len(row) >= 2)
     assert all(len(row) == 2 for r in results for row in r.continuations)
 
 
 def test_samples_depend_on_their_own_seed_and_not_on_the_batch() -> None:
-    together = _run(_NextIdModel(50, uniform=True), [1, 2], seed=7)
-    alone = _run(_NextIdModel(50, uniform=True), [2], seed=7)
+    # Samples finish at different steps, so finished ones leave the batch along the way.
+    def done(row: list[int]) -> bool:
+        return row[-1] < 15
+
+    together = _run(_NextIdModel(50, uniform=True), [1, 2], seed=7, is_done=done)
+    alone = _run(_NextIdModel(50, uniform=True), [2], seed=7, is_done=done)
     assert together[1].continuations == alone[0].continuations
     assert together[0].continuations != together[1].continuations
+    lengths = {len(row) for r in together for row in r.continuations}
+    assert len(lengths) > 1
 
 
 def test_identical_samples_have_no_semantic_surprisal_or_entropy() -> None:
