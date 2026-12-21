@@ -11,12 +11,13 @@ import torch
 
 from novel_popularity.corpus.prose import Span
 from novel_popularity.measures import (
+    SentenceResult,
     first_sentence,
     first_with_full_context,
     length_residuals,
-    measure_sentences,
+    measure_and_sample,
+    paragraph_finished,
     positions,
-    sample_continuations,
     select_evenly,
     semantic_measures,
     sentence_token_ranges,
@@ -61,34 +62,90 @@ def test_uniform_prediction_has_surprisal_and_entropy_log_v() -> None:
     assert entropy == pytest.approx([math.log(8)] * 2)
 
 
+class _Cache:
+    """Tracks how many rows the model's cache would hold."""
+
+    def __init__(self, rows: int) -> None:
+        self.rows = rows
+
+    def crop(self, tokens_to_remove: int) -> None:
+        assert tokens_to_remove < 0
+
+    def batch_repeat_interleave(self, repeats: int) -> None:
+        self.rows *= repeats
+
+    def batch_select_indices(self, indices: torch.Tensor) -> None:
+        self.rows = len(indices)
+
+
 class _NextIdModel:
-    """Predicts ``id + 1`` almost surely, so only correctly aligned targets are cheap."""
+    """Predicts ``id + 1`` almost surely, or every id equally when ``uniform``."""
 
-    def __init__(self, vocab: int) -> None:
+    def __init__(self, vocab: int, *, uniform: bool = False) -> None:
         self.vocab = vocab
+        self.uniform = uniform
 
-    def __call__(
-        self, *, input_ids: torch.Tensor, attention_mask: torch.Tensor, logits_to_keep: torch.Tensor
-    ) -> SimpleNamespace:
+    def __call__(self, **kwargs: object) -> SimpleNamespace:
+        input_ids = kwargs["input_ids"]
+        assert isinstance(input_ids, torch.Tensor)
         logits = torch.full((*input_ids.shape, self.vocab), -30.0)
-        logits.scatter_(-1, ((input_ids + 1) % self.vocab).unsqueeze(-1), 30.0)
-        return SimpleNamespace(logits=logits[:, logits_to_keep])
+        if self.uniform:
+            logits.zero_()
+        else:
+            logits.scatter_(-1, ((input_ids + 1) % self.vocab).unsqueeze(-1), 30.0)
+        cache = kwargs.get("past_key_values")
+        if isinstance(cache, _Cache):
+            assert cache.rows == input_ids.shape[0]
+            return SimpleNamespace(logits=logits, past_key_values=cache)
+        keep = kwargs["logits_to_keep"]
+        assert isinstance(keep, torch.Tensor)
+        return SimpleNamespace(logits=logits[:, keep], past_key_values=_Cache(input_ids.shape[0]))
 
 
-def test_sentence_measures_line_up_context_and_targets_across_a_padded_batch() -> None:
-    token_ids = np.arange(20, dtype=np.int32)
-    ranges = np.array([[0, 4], [4, 7], [7, 15], [15, 20]])
-    results = measure_sentences(
-        _NextIdModel(32),
-        token_ids,
-        ranges,
-        [1, 2, 3],
+TOKEN_IDS = np.arange(20, dtype=np.int32)
+RANGES = np.array([[0, 4], [4, 7], [7, 15], [15, 20]])
+
+
+def _run(
+    model: _NextIdModel, sentences: list[int], *, seed: int = 0, stop_after: int = 99
+) -> list[SentenceResult]:
+    return measure_and_sample(
+        model,
+        TOKEN_IDS,
+        RANGES,
+        sentences,
         context_tokens=4,
-        batch_size=2,
+        n_samples=3,
+        max_new_tokens=5,
+        generators=[torch.Generator().manual_seed(seed + i) for i in sentences],
+        is_done=lambda row: len(row) >= stop_after,
         device=torch.device("cpu"),
     )
-    assert [r.n_tokens for r in results] == [3, 8, 5]
-    assert all(r.s_tok < 1e-6 for r in results)
+
+
+def test_token_measures_line_up_context_and_targets_across_a_padded_batch() -> None:
+    results = _run(_NextIdModel(32), [1, 2, 3])
+    assert [r.token.n_tokens for r in results] == [3, 8, 5]
+    assert all(r.token.s_tok < 1e-6 for r in results)
+
+
+def test_samples_continue_from_the_end_of_the_context() -> None:
+    results = _run(_NextIdModel(32), [1, 2])
+    # The contexts end with ids 3 and 6.
+    assert results[0].continuations == [[4, 5, 6, 7, 8]] * 3
+    assert results[1].continuations == [[7, 8, 9, 10, 11]] * 3
+
+
+def test_a_sample_stops_when_it_is_done() -> None:
+    results = _run(_NextIdModel(32), [1, 2], stop_after=2)
+    assert all(len(row) == 2 for r in results for row in r.continuations)
+
+
+def test_samples_depend_on_their_own_seed_and_not_on_the_batch() -> None:
+    together = _run(_NextIdModel(50, uniform=True), [1, 2], seed=7)
+    alone = _run(_NextIdModel(50, uniform=True), [2], seed=7)
+    assert together[1].continuations == alone[0].continuations
+    assert together[0].continuations != together[1].continuations
 
 
 def test_identical_samples_have_no_semantic_surprisal_or_entropy() -> None:
@@ -119,27 +176,9 @@ def test_a_continuation_is_cut_at_its_first_sentence() -> None:
     assert first_sentence("\nHe ran\nShe left.", _split_at_full_stops) == "He ran"
 
 
-class _UniformStepModel:
-    def __call__(
-        self, *, input_ids: torch.Tensor, past_key_values: object, use_cache: bool
-    ) -> SimpleNamespace:
-        logits = torch.zeros(input_ids.shape[0], input_ids.shape[1], 50)
-        return SimpleNamespace(logits=logits, past_key_values=None)
-
-
-def test_samples_are_reproducible_from_the_generator_seed() -> None:
-    def draw(seed: int) -> torch.Tensor:
-        return sample_continuations(
-            _UniformStepModel(),
-            torch.tensor([1, 2, 3]),
-            n_samples=4,
-            max_new_tokens=6,
-            generator=torch.Generator().manual_seed(seed),
-        )
-
-    assert draw(7).shape == (4, 6)
-    assert torch.equal(draw(7), draw(7))
-    assert not torch.equal(draw(7), draw(8))
+def test_a_paragraph_is_finished_once_text_is_followed_by_a_newline() -> None:
+    assert not paragraph_finished("\n\nHe ran")
+    assert paragraph_finished("\nHe ran.\nShe")
 
 
 def test_length_residuals_remove_an_exact_log_length_trend() -> None:

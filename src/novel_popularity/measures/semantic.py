@@ -5,11 +5,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
-import torch
 
 from novel_popularity.corpus.prose import Span
 
@@ -65,33 +63,9 @@ def first_sentence(continuation: str, splitter: Splitter) -> str:
     return paragraph[start:end]
 
 
-class StepLM(Protocol):
-    def __call__(
-        self, *, input_ids: torch.Tensor, past_key_values: object, use_cache: bool
-    ) -> object: ...
-
-
-def sample_continuations(
-    model: StepLM,
-    context: torch.Tensor,
-    *,
-    n_samples: int,
-    max_new_tokens: int,
-    generator: torch.Generator,
-) -> torch.Tensor:
-    """``(n_samples, max_new_tokens)`` tokens drawn from the model itself, temperature 1."""
-    input_ids = context.unsqueeze(0).expand(n_samples, -1)
-    past: object = None
-    drawn: list[torch.Tensor] = []
-    with torch.inference_mode():
-        for _ in range(max_new_tokens):
-            output = model(input_ids=input_ids, past_key_values=past, use_cache=True)
-            past = output.past_key_values  # type: ignore[attr-defined]  # HF ModelOutput
-            logits: torch.Tensor = output.logits[:, -1]  # type: ignore[attr-defined]
-            probs = torch.softmax(logits.float(), dim=-1)
-            input_ids = torch.multinomial(probs, 1, generator=generator)
-            drawn.append(input_ids)
-    return torch.cat(drawn, dim=1)
+def paragraph_finished(continuation: str) -> bool:
+    """Whether a newline follows text, so :func:`first_sentence` reads nothing after it."""
+    return "\n" in continuation.lstrip()
 
 
 def sample_seed(seed: int, text_id: int, sentence: int) -> int:

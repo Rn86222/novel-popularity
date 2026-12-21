@@ -1,3 +1,4 @@
+from .forward import SentenceResult, measure_and_sample
 from .length import LENGTH_ADJUSTED, length_residuals
 from .selection import (
     first_with_full_context,
@@ -9,26 +10,27 @@ from .semantic import (
     SemanticMeasures,
     SentenceEmbedder,
     first_sentence,
-    sample_continuations,
+    paragraph_finished,
     sample_seed,
     semantic_entropy,
     semantic_measures,
     semantic_surprisal,
     similarity,
 )
-from .token import TokenMeasures, measure_sentences, summarise, token_surprisal_and_entropy
+from .token import TokenMeasures, summarise, token_surprisal_and_entropy
 
 __all__ = [
     "LENGTH_ADJUSTED",
     "SemanticMeasures",
     "SentenceEmbedder",
+    "SentenceResult",
     "TokenMeasures",
     "first_sentence",
     "first_with_full_context",
     "length_residuals",
-    "measure_sentences",
+    "measure_and_sample",
+    "paragraph_finished",
     "positions",
-    "sample_continuations",
     "sample_seed",
     "select_evenly",
     "semantic_entropy",

@@ -26,9 +26,9 @@ from novel_popularity.measures import (
     SentenceEmbedder,
     first_sentence,
     first_with_full_context,
-    measure_sentences,
+    measure_and_sample,
+    paragraph_finished,
     positions,
-    sample_continuations,
     sample_seed,
     select_evenly,
     semantic_measures,
@@ -47,30 +47,17 @@ def books_to_measure(matches: Path, min_words: int, max_words: int) -> list[int]
     return sorted(int(t) for t in chosen["text_id"])
 
 
-def continuations(
-    lm: LoadedLM,
-    context: torch.Tensor,
-    *,
-    n_samples: int,
-    max_new_tokens: int,
-    seed: int,
-    device: torch.device,
-) -> list[str]:
-    generator = torch.Generator(device=device).manual_seed(seed)
-    drawn = sample_continuations(
-        lm.model,
-        context.to(device),
-        n_samples=n_samples,
-        max_new_tokens=max_new_tokens,
-        generator=generator,
-    ).cpu()
+def decode(lm: LoadedLM, row: list[int]) -> str:
+    """The text of a sampled continuation, up to the end-of-text token if it drew one."""
     eos = lm.tokenizer.eos_token_id
-    texts = []
-    for row in drawn.tolist():
-        if eos is not None and eos in row:
-            row = row[: row.index(eos)]
-        texts.append(str(lm.tokenizer.decode(row)))
-    return texts
+    if eos is not None and eos in row:
+        row = row[: row.index(eos)]
+    return str(lm.tokenizer.decode(row))
+
+
+def is_done(lm: LoadedLM, row: list[int]) -> bool:
+    eos = lm.tokenizer.eos_token_id
+    return (eos is not None and eos in row) or paragraph_finished(decode(lm, row))
 
 
 def measure_book(
@@ -93,45 +80,45 @@ def measure_book(
     selected = [
         i for i in select_evenly(first, len(spans), args.n_sentences) if ranges[i, 1] > ranges[i, 0]
     ]
-    token = measure_sentences(
-        lm.model,
-        token_ids,
-        ranges,
-        selected,
-        context_tokens=args.context_tokens,
-        batch_size=args.batch_size,
-        device=device,
-    )
-    ids = torch.from_numpy(token_ids.astype(np.int64))
     rows = []
-    for i, measures in zip(selected, token, strict=True):
-        start, end = spans[i]
-        context = ids[ranges[i, 0] - args.context_tokens : ranges[i, 0]]
-        drawn = continuations(
-            lm,
-            context,
+    for batch_start in range(0, len(selected), args.batch_size):
+        batch = selected[batch_start : batch_start + args.batch_size]
+        results = measure_and_sample(
+            lm.model,
+            token_ids,
+            ranges,
+            batch,
+            context_tokens=args.context_tokens,
             n_samples=args.n_continuations,
             max_new_tokens=args.max_new_tokens,
-            seed=sample_seed(args.seed, stored.text_id, int(i)),
+            generators=[
+                torch.Generator(device=device).manual_seed(
+                    sample_seed(args.seed, stored.text_id, int(i))
+                )
+                for i in batch
+            ],
+            is_done=lambda row: is_done(lm, row),
             device=device,
         )
-        cut = [first_sentence(text, segmenter) for text in drawn]
-        embedded = embedder([stored.text[start:end], *cut])
-        semantic = semantic_measures(embedded[:1], embedded[1:])
-        rows.append(
-            {
-                "sentence": int(i),
-                "start": start,
-                "end": end,
-                "n_tokens": measures.n_tokens,
-                "s_tok": measures.s_tok,
-                "h_tok": measures.h_tok,
-                "u": measures.u,
-                "s_sem": semantic.s_sem,
-                "h_sem": semantic.h_sem,
-                "continuations": cut,
-            }
-        )
+        for i, result in zip(batch, results, strict=True):
+            start, end = spans[i]
+            cut = [first_sentence(decode(lm, row), segmenter) for row in result.continuations]
+            embedded = embedder([stored.text[start:end], *cut])
+            semantic = semantic_measures(embedded[:1], embedded[1:])
+            rows.append(
+                {
+                    "sentence": int(i),
+                    "start": start,
+                    "end": end,
+                    "n_tokens": result.token.n_tokens,
+                    "s_tok": result.token.s_tok,
+                    "h_tok": result.token.h_tok,
+                    "u": result.token.u,
+                    "s_sem": semantic.s_sem,
+                    "h_sem": semantic.h_sem,
+                    "continuations": cut,
+                }
+            )
     table = pd.DataFrame(rows)
     table["tau"] = positions(spans, np.asarray(selected, dtype=np.int64), first, len(stored.text))
     table["text_chars"] = len(stored.text)
@@ -153,7 +140,9 @@ def main() -> int:
     parser.add_argument("--max-new-tokens", type=int, required=True, help="T_max")
     parser.add_argument("--embedder", required=True, help="e, a Sentence Transformers model")
     parser.add_argument("--embedder-revision", default="main")
-    parser.add_argument("--batch-size", type=int, required=True)
+    parser.add_argument(
+        "--batch-size", type=int, required=True, help="sentences read and sampled together"
+    )
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--limit", type=int, default=None, help="measure only the first n books")
