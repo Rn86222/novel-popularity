@@ -3,8 +3,9 @@
 Writes one table per book to outputs/sentence_measures/<run>/<text_id>.parquet; a book
 already written is skipped, so an interrupted run resumes where it stopped.
 
-rye run python scripts/measure_sentences.py --matches <matches.parquet> --prose-run <slug> \
-    --min-words <n> --max-words <n> --model <HF id> --context-tokens <L> --n-sentences <m> \
+rye run python scripts/measure_sentences.py --matches <matches.parquet> \
+    --prose-run <slug> [<slug> ...] --min-words <n> --max-words <n> --model <HF id> \
+    --dtype <dtype> --context-tokens <L> --n-sentences <m> \
     --n-continuations <K> --max-new-tokens <T_max> --embedder <HF id> --batch-size <n> \
     --seed <seed>
 """
@@ -12,6 +13,7 @@ rye run python scripts/measure_sentences.py --matches <matches.parquet> --prose-
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
 
@@ -45,6 +47,17 @@ def books_to_measure(matches: Path, min_words: int, max_words: int) -> list[int]
     table = pd.read_parquet(matches, columns=["text_id", "match", "n_words"])
     chosen = table[(table["match"] == MATCHED) & table["n_words"].between(min_words, max_words)]
     return sorted(int(t) for t in chosen["text_id"])
+
+
+def one_preprocessing(runs: list[Path]) -> str:
+    """The preprocessing shared by ``runs``; refuses runs that differ."""
+    labels = {
+        json.loads((run / "manifest.json").read_text(encoding="utf-8"))["settings"]["preprocessing"]
+        for run in runs
+    }
+    if len(labels) != 1:
+        raise ValueError(f"the prose runs hold different preprocessing: {sorted(labels)}")
+    return str(labels.pop())
 
 
 def decode(lm: LoadedLM, row: list[int]) -> str:
@@ -128,7 +141,12 @@ def measure_book(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matches", type=Path, required=True)
-    parser.add_argument("--prose-run", required=True, help="directory name under outputs/prose")
+    parser.add_argument(
+        "--prose-run",
+        nargs="+",
+        required=True,
+        help="directories under outputs/prose, all with one preprocessing",
+    )
     parser.add_argument("--min-words", type=int, required=True, help="W_min")
     parser.add_argument("--max-words", type=int, required=True, help="W_max")
     parser.add_argument("--model", required=True, help="p_theta")
@@ -152,6 +170,8 @@ def main() -> int:
 
     if args.n_continuations < 2:
         parser.error("--n-continuations must be at least 2 for the semantic entropy")
+    prose = [output_dir() / "prose" / run for run in args.prose_run]
+    preprocessing = one_preprocessing(prose)
     device = torch.device(args.device)
     lm = load_causal_lm(
         args.model, revision=args.revision, device=args.device, dtype=getattr(torch, args.dtype)
@@ -167,7 +187,8 @@ def main() -> int:
 
     settings: dict[str, object] = {
         "matches": str(args.matches),
-        "prose_run": args.prose_run,
+        "prose_runs": sorted(args.prose_run),
+        "preprocessing": preprocessing,
         "min_words": args.min_words,
         "max_words": args.max_words,
         "model_id": args.model,
@@ -193,15 +214,16 @@ def main() -> int:
         date=args.date,
     ).save()
     destination = ensure_dir(run.directory)
-    prose = output_dir() / "prose" / args.prose_run
 
     books = books_to_measure(args.matches, args.min_words, args.max_words)[: args.limit]
     pending = [t for t in books if not (destination / f"{t}.parquet").exists()]
     logger.info("%d of %d books to measure into %s", len(pending), len(books), destination)
     for text_id in tqdm(pending, desc="measuring", unit="book"):
-        path = prose / f"{text_id}.json"
-        if not path.exists():
-            logger.warning("%d has no preprocessed text in %s", text_id, prose)
+        path = next(
+            (d / f"{text_id}.json" for d in prose if (d / f"{text_id}.json").exists()), None
+        )
+        if path is None:
+            logger.warning("%d has no preprocessed text in %s", text_id, args.prose_run)
             continue
         table = measure_book(StoredProse.load(path), lm, segmenter, embedder, args, device)
         if table is not None:
