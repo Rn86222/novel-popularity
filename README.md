@@ -57,7 +57,7 @@ rye run python scripts/match_goodreads.py --min-words <n> [--max-words <n>]   # 
 rye run python scripts/audit_matches.py outputs/goodreads/<run> --n <n> --seed <seed>   # 照合を読んで確かめるための標本と印を書き出す
 
 # docs/research-plan.md の実験（引数は計画の記号に対応する。未定の値に既定値は置いていない）
-rye run python scripts/compute_surprisal.py --corpus gutenberg --model <p_theta> --dtype <dtype> --context-prefix <L> --entropy --min-words <n> [--max-words <n>] --n-books 100000 --only-matched <matches.parquet>   # S_tok・H_tok・U のもとになるトークンごとの surprisal と entropy（語数の範囲ごとに1回）
+rye run python scripts/compute_surprisal.py --corpus gutenberg --model <p_theta> --dtype <dtype> --window-size <n> --context-prefix <L> --entropy --min-words <n> [--max-words <n>] --n-books 100000 --only-matched <matches.parquet>   # S_tok・H_tok・U のもとになるトークンごとの surprisal と entropy（語数の範囲ごとに1回）
 rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文ごとの surprisal の平均・分散と entropy の平均
 rye run python scripts/measure_semantic.py --matches <matches.parquet> --prose-run <slug> [<slug> ...] --min-words <W_min> --max-words <W_max> --model <p_theta> --dtype <dtype> --context-tokens <L> --n-sentences <m> --n-continuations <K> --max-new-tokens <T_max> --embedder <e> --batch-size <n> --seed <seed>   # 選んだ文の S_sem・H_sem（GPU、再開可）
 rye run python scripts/build_features.py --matches <matches.parquet> [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] --n-bins <B> --smoothing-width <w> --reversal-threshold <delta> --n-permutations <P> --seed <seed>   # 本ごとの系列の形の特徴量と二分割の特徴量
