@@ -36,5 +36,6 @@ def token_sentences(units: pd.DataFrame, *, context_tokens: int, text_length: in
             "u": kept["surprisal_var"].to_numpy(),
             "tau": positions(kept[["start", "end"]].to_numpy(), origin, text_length),
             "text_chars": text_length,
+            "span_chars": text_length - origin,
         }
     )

@@ -7,8 +7,8 @@ the same features from each half of the sentences to halves.parquet, for the rel
 
 rye run python scripts/build_features.py --matches <matches.parquet> \
     [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] \
-    --n-bins <B> --smoothing-width <w> --reversal-threshold <delta> --n-permutations <P> \
-    --seed <seed>
+    --n-windows <n> --window-chars <n> --smoothing-width <w> --min-trend-length <n> \
+    --n-permutations <P> --seed <seed>
 """
 
 from __future__ import annotations
@@ -94,9 +94,10 @@ def main() -> int:
     parser.add_argument("--matches", type=Path, required=True)
     parser.add_argument("--scores", type=Path, nargs="+", default=[])
     parser.add_argument("--semantic", type=Path, nargs="+", default=[])
-    parser.add_argument("--n-bins", type=int, required=True, help="B")
+    parser.add_argument("--n-windows", type=int, required=True, help="windows per series")
+    parser.add_argument("--window-chars", type=int, required=True, help="window size in chars")
     parser.add_argument("--smoothing-width", type=int, required=True, help="w, odd")
-    parser.add_argument("--reversal-threshold", type=float, required=True, help="delta")
+    parser.add_argument("--min-trend-length", type=int, required=True, help="trendet's window_size")
     parser.add_argument("--n-permutations", type=int, required=True, help="P")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--date", default=today())
@@ -106,9 +107,10 @@ def main() -> int:
         parser.error("give --scores, --semantic or both")
 
     params = ShapeParams(
-        n_bins=args.n_bins,
+        n_windows=args.n_windows,
+        window_chars=args.window_chars,
         smoothing_width=args.smoothing_width,
-        reversal_threshold=args.reversal_threshold,
+        min_trend_length=args.min_trend_length,
         n_permutations=args.n_permutations,
     )
     books = pd.read_parquet(args.matches, columns=BOOK_COLUMNS).set_index("text_id")
@@ -122,6 +124,10 @@ def main() -> int:
 
     rows: list[dict[str, object]] = []
     halves: list[dict[str, object]] = []
+    too_short = [t for t in common if int(sources[0][t]["span_chars"].iloc[0]) <= args.window_chars]
+    if too_short:
+        logger.warning("%d books are no longer than one window and are left out", len(too_short))
+    common = [t for t in common if t not in set(too_short)]
     for text_id in tqdm(common, desc="features", unit="book"):
         row: dict[str, object] = {
             "text_id": text_id,
@@ -149,7 +155,7 @@ def main() -> int:
             **vars(params),
             "seed": args.seed,
         },
-        (f"B{args.n_bins}-w{args.smoothing_width}",),
+        (f"n{args.n_windows}-c{args.window_chars}-w{args.smoothing_width}",),
         date=args.date,
     ).save()
     destination = ensure_dir(run.directory)

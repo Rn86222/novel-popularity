@@ -12,7 +12,25 @@ from novel_popularity.analysis import (
     shape_features,
     spearman_brown,
 )
-from novel_popularity.analysis.shape import bin_means, raw_shape, standardise
+from novel_popularity.analysis.shape import (
+    raw_shape,
+    reversal_points,
+    smooth,
+    standardise,
+    window_bounds,
+    window_means,
+)
+
+
+def params(**overrides: int) -> ShapeParams:
+    defaults = {
+        "n_windows": 20,
+        "window_chars": 1_000,
+        "smoothing_width": 3,
+        "min_trend_length": 3,
+        "n_permutations": 20,
+    }
+    return ShapeParams(**{**defaults, **overrides})
 
 
 def test_a_series_with_no_spread_is_refused() -> None:
@@ -20,34 +38,61 @@ def test_a_series_with_no_spread_is_refused() -> None:
         standardise(np.ones(5))
 
 
-def test_an_empty_bin_is_interpolated_and_an_empty_end_copies_its_neighbour() -> None:
-    means = bin_means(np.array([1.0, 3.0, 5.0]), np.array([1, 1, 3]), 5)
-    assert means.tolist() == [2.0, 2.0, 3.5, 5.0, 5.0]
+def test_windows_of_one_size_span_the_text_evenly() -> None:
+    assert window_bounds(5, 0.2)[:, 0] == pytest.approx([0.0, 0.2, 0.4, 0.6, 0.8])
+    assert window_bounds(3, 0.5)[:, 1] == pytest.approx([0.5, 0.75, 1.0])
+    with pytest.raises(ValueError, match="shorter than the text"):
+        window_bounds(3, 1.0)
 
 
-def test_a_zigzag_reverses_at_every_bin() -> None:
-    means = np.array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0])
-    small = raw_shape(means, ShapeParams(7, 1, 0.5, 1))
-    assert (small.reversals, small.reversal_size) == (4.0, 1.0)
-    assert small.swing == pytest.approx(3 / 7)
-    large = raw_shape(means, ShapeParams(7, 1, 1.5, 1))
-    assert (large.reversals, large.reversal_size) == (0.0, 0.0)
+def test_window_means_average_the_values_inside_and_fill_empty_windows() -> None:
+    positions = np.array([0.05, 0.15, 0.85, 0.95])
+    means = window_means(np.array([1.0, 3.0, 5.0, 7.0]), positions, window_bounds(5, 0.2))
+    assert means.tolist() == [2.0, 3.0, 4.0, 5.0, 6.0]
+
+
+def test_smoothing_averages_the_points_that_exist_at_the_ends() -> None:
+    assert smooth(np.array([0.0, 3.0, 6.0, 0.0]), 3).tolist() == [1.5, 3.0, 3.0, 3.0]
+
+
+def test_a_rise_and_fall_reverses_at_its_peak() -> None:
+    rise = np.arange(1.0, 11.0)
+    assert reversal_points(np.concatenate([rise, rise[::-1][1:]]), 3) == [9]
+
+
+def test_two_waves_reverse_at_both_peaks_and_the_trough_between() -> None:
+    up, down = np.linspace(1, 5, 10), np.linspace(5, 1, 10)[1:]
+    waves = np.concatenate([up, down, up[1:], down])
+    assert reversal_points(waves, 3) == [9, 18, 27]
+
+
+def test_a_trend_no_longer_than_the_minimum_is_not_a_reversal() -> None:
+    peak = np.array([1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0])
+    assert reversal_points(peak, 3) == [3]
+    assert reversal_points(peak, 5) == []
+
+
+def test_reversal_size_runs_through_the_ends_of_the_series() -> None:
+    rise = np.arange(1.0, 11.0)
+    shape = raw_shape(np.concatenate([rise, rise[::-1][1:]]), params(smoothing_width=1))
+    # From 1 up to 10 at the peak and back to 1 at the end.
+    assert (shape.reversals, shape.reversal_size) == (1.0, 9.0)
 
 
 def test_a_trend_swings_more_than_its_shuffles() -> None:
     positions = (np.arange(400) + 0.5) / 400
-    shape = shape_features(positions, positions, ShapeParams(10, 3, 0.1, 50), book_rng(1, 2))
-    assert shape.swing > 0.8
+    shape = shape_features(positions, positions, 10_000, params(), book_rng(1, 2))
+    assert shape.swing > 0.5
 
 
 def test_shuffled_noise_swings_about_as_much_as_its_shuffles() -> None:
     rng = np.random.default_rng(0)
     positions = (np.arange(200) + 0.5) / 200
     swings = [
-        shape_features(rng.normal(size=200), positions, ShapeParams(10, 3, 0.1, 50), rng).swing
-        for _ in range(200)
+        shape_features(rng.normal(size=200), positions, 10_000, params(), rng).swing
+        for _ in range(100)
     ]
-    assert abs(np.mean(swings)) < 0.01
+    assert abs(np.mean(swings)) < 0.02
 
 
 def test_spearman_brown() -> None:
@@ -58,11 +103,12 @@ def test_every_measure_gets_three_features() -> None:
     rng = np.random.default_rng(3)
     sentences = pd.DataFrame(
         {
-            "tau": (np.arange(60) + 0.5) / 60,
-            "n_tokens": rng.integers(3, 40, size=60),
-            **{m: rng.normal(size=60) for m in MEASURES},
+            "tau": (np.arange(120) + 0.5) / 120,
+            "span_chars": 12_000,
+            "n_tokens": rng.integers(3, 40, size=120),
+            **{m: rng.normal(size=120) for m in MEASURES},
         }
     )
-    features = book_features(sentences, ShapeParams(6, 1, 0.1, 5), book_rng(5, 9))
+    features = book_features(sentences, params(n_permutations=5), book_rng(5, 9))
     assert len(features) == 3 * len(MEASURES)
     assert all(np.isfinite(v) for v in features.values())

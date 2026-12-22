@@ -31,15 +31,17 @@ def book_features(
     sentences: pd.DataFrame, params: ShapeParams, rng: np.random.Generator
 ) -> dict[str, float]:
     """Shape features of every measure in ``sentences``, one book's measured sentences in text
-    order: ``tau``, one column per measure, and ``n_tokens`` for the length-adjusted ones.
+    order: ``tau``, ``span_chars`` (the length its positions are shares of), one column per
+    measure, and ``n_tokens`` for the length-adjusted ones.
     """
     positions = sentences["tau"].to_numpy(np.float64)
+    span_chars = int(sentences["span_chars"].iloc[0])
     result: dict[str, float] = {}
     for measure in measures_in(sentences.columns):
         values = sentences[measure].to_numpy(np.float64)
         if measure in LENGTH_ADJUSTED:
             values = length_residuals(values, sentences["n_tokens"].to_numpy(np.int64))
-        shape = shape_features(values, positions, params, rng)
+        shape = shape_features(values, positions, span_chars, params, rng)
         for name, value in zip(
             feature_columns(measure),
             (shape.swing, shape.reversals, shape.reversal_size),

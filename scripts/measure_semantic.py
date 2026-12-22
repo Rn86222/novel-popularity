@@ -165,6 +165,7 @@ def measure_book(
     table = pd.DataFrame(rows)
     table["tau"] = positions([spans[i] for i in selected], spans[first][0], len(stored.text))
     table["text_chars"] = len(stored.text)
+    table["span_chars"] = len(stored.text) - spans[first][0]
     return table
 
 

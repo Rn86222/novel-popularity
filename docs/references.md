@@ -185,5 +185,6 @@ surprisal では大きいモデルほど読み時間への当てはまりが悪�
 
 - **意味的類似度で調整した surprisal:** Meister, Giulianelli, Pimentel (2024)（2.3節）。
 - **UID の仮の定義（文の中の surprisal の分散）:** Meister et al. (2021)（2.1節）。
+- **反転の数と大きさの測り方:** Knight, Rocklage, Bart (2024) の補足資料「Details on Trendet Reversal Measure Construction」。同じ大きさの重なりのある窓100個、3点の移動平均、trendet による傾向の検出、末尾に平らな20点を足すこと、同じ向きの傾向が続くときの扱い、両端を含めた反転の大きさを、ここから取った。傾向とみなす最低の長さ（trendet の `window_size`）の値は補足資料に書かれていない。trendet は A. Bartolome del Canto (2020), https://github.com/alvarobartt/trendet（`identify_all_trends` を移植した）。
 - **文の長さの影響を除く理由（長さで割っても長さとの相関が残る）:** Keller (2004)。書誌は [pipeline.md](pipeline.md) での引用によるもので、一次資料では未確認である。
 - **文の埋め込み:** Reimers & Gurevych (2019), "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks", EMNLP-IJCNLP 2019。書誌は一次資料で未確認である。
