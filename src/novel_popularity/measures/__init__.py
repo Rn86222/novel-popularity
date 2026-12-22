@@ -18,12 +18,14 @@ from .semantic import (
     semantic_surprisal,
     similarity,
 )
+from .shared_context import can_share_context, sample_sharing_context
 from .token_sentences import token_sentences
 
 __all__ = [
     "LENGTH_ADJUSTED",
     "SemanticMeasures",
     "SentenceEmbedder",
+    "can_share_context",
     "first_sentences",
     "first_with_full_context",
     "length_residuals",
@@ -31,6 +33,7 @@ __all__ = [
     "paragraph_of",
     "sample_continuations",
     "sample_seed",
+    "sample_sharing_context",
     "select_evenly",
     "semantic_entropy",
     "semantic_measures",

@@ -25,6 +25,7 @@ from pathlib import Path
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import torch
 from tqdm import tqdm
@@ -34,12 +35,14 @@ from novel_popularity.config import ensure_dir, output_dir, resolve_run, today
 from novel_popularity.corpus import SaTSegmenter
 from novel_popularity.measures import (
     SentenceEmbedder,
+    can_share_context,
     first_sentences,
     first_with_full_context,
     paragraph_finished,
     paragraph_of,
     sample_continuations,
     sample_seed,
+    sample_sharing_context,
     select_evenly,
     semantic_measures,
     sentence_token_ranges,
@@ -90,14 +93,63 @@ def decode(lm: LoadedLM, row: list[int]) -> str:
     return str(lm.tokenizer.decode(row))
 
 
-def is_done(lm: LoadedLM, row: list[int]) -> bool:
-    eos = lm.tokenizer.eos_token_id
-    return (eos is not None and eos in row) or paragraph_finished(decode(lm, row))
+def ending_tokens(lm: LoadedLM) -> frozenset[int]:
+    """The only tokens that can finish a continuation: end of text, and those with a newline."""
+    ids = range(len(lm.tokenizer))
+    return frozenset(i for i in ids if i == lm.tokenizer.eos_token_id or "\n" in decode(lm, [i]))
+
+
+def is_done(lm: LoadedLM, ending: frozenset[int], row: list[int]) -> bool:
+    if row[-1] not in ending:
+        return False
+    return row[-1] == lm.tokenizer.eos_token_id or paragraph_finished(decode(lm, row))
+
+
+def sample_batch(
+    lm: LoadedLM,
+    ending: frozenset[int],
+    token_ids: npt.NDArray[np.int32],
+    starts: list[int],
+    seeds: list[int],
+    args: argparse.Namespace,
+    device: torch.device,
+) -> list[list[list[int]]]:
+    """Sharing each context between its samples where the model allows it, which is faster."""
+
+    def done(row: list[int]) -> bool:
+        return is_done(lm, ending, row)
+
+    if can_share_context(lm.model):
+        return sample_sharing_context(
+            lm.model,
+            token_ids,
+            starts,
+            context_tokens=args.context_tokens,
+            n_samples=args.n_continuations,
+            max_new_tokens=args.max_new_tokens,
+            seeds=seeds,
+            is_done=done,
+            device=device,
+        )
+    cache_length = args.context_tokens + args.max_new_tokens
+    return sample_continuations(
+        lm.model,
+        token_ids,
+        starts,
+        context_tokens=args.context_tokens,
+        n_samples=args.n_continuations,
+        max_new_tokens=args.max_new_tokens,
+        new_cache=lambda: StaticCache(config=lm.model.config, max_cache_len=cache_length),
+        generators=[torch.Generator(device=device).manual_seed(seed) for seed in seeds],
+        is_done=done,
+        device=device,
+    )
 
 
 def measure_book(
     stored: StoredProse,
     lm: LoadedLM,
+    ending: frozenset[int],
     segmenter: SaTSegmenter,
     embedder: SentenceEmbedder,
     args: argparse.Namespace,
@@ -114,7 +166,6 @@ def measure_book(
         return None
     chosen = select_evenly(first, len(spans), args.n_sentences)
     selected = [int(i) for i in chosen if ranges[i, 1] > ranges[i, 0]]
-    max_positions = int(lm.model.config.max_position_embeddings)
     k = args.n_continuations
     rows: list[dict[str, object]] = []
     timer = StageTimer()
@@ -125,23 +176,14 @@ def measure_book(
         leave=False,
     ):
         batch = selected[batch_start : batch_start + args.batch_size]
-        drawn = sample_continuations(
-            lm.model,
+        drawn = sample_batch(
+            lm,
+            ending,
             token_ids,
             [int(ranges[i, 0]) for i in batch],
-            context_tokens=args.context_tokens,
-            n_samples=k,
-            max_new_tokens=args.max_new_tokens,
-            new_cache=lambda: StaticCache(config=lm.model.config, max_cache_len=max_positions),
-            generators=[
-                torch.Generator(device=device).manual_seed(
-                    sample_seed(args.seed, stored.text_id, i, sample)
-                )
-                for i in batch
-                for sample in range(k)
-            ],
-            is_done=lambda row: is_done(lm, row),
-            device=device,
+            [sample_seed(args.seed, stored.text_id, i, n) for i in batch for n in range(k)],
+            args,
+            device,
         )
         timer.lap("lm")
         cut = first_sentences([decode(lm, row) for rows_of in drawn for row in rows_of], segmenter)
@@ -243,6 +285,7 @@ def main() -> int:
         "n_continuations": args.n_continuations,
         "max_new_tokens": args.max_new_tokens,
         "sampling": "ancestral, temperature 1",
+        "shared_context": can_share_context(lm.model),
         "sample_seeds": "one generator per sample, from (seed, text_id, sentence, sample)",
         **embedder.settings,
         "segmentation": segmenter.settings,
@@ -266,6 +309,7 @@ def main() -> int:
             parser.error(f"not matched or outside the word range: {outside}")
         books = sorted(args.text_ids)
     books = books[: args.limit]
+    ending = ending_tokens(lm)
     pending = [t for t in books if not (destination / f"{t}.parquet").exists()]
     logger.info("%d of %d books to measure into %s", len(pending), len(books), destination)
     for text_id in tqdm(pending, desc="measuring", unit="book"):
@@ -275,7 +319,7 @@ def main() -> int:
         if path is None:
             logger.warning("%d has no preprocessed text in %s", text_id, args.prose_run)
             continue
-        table = measure_book(StoredProse.load(path), lm, segmenter, embedder, args, device)
+        table = measure_book(StoredProse.load(path), lm, ending, segmenter, embedder, args, device)
         if table is not None:
             # Renamed into place, so a book cut off mid-write is measured again on resume.
             partial = destination / f"{text_id}.parquet.partial"
