@@ -71,7 +71,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-words", type=int, default=MAX_WORDS, help="Gutenberg: longest body to draw"
     )
-    parser.add_argument("--dtype", choices=["bfloat16", "float32"], default="bfloat16")
+    parser.add_argument("--dtype", choices=["bfloat16", "float16", "float32"], default="bfloat16")
     parser.add_argument("--batch-size", type=int, default=1, help="windows per forward pass")
     parser.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
     parser.add_argument(
@@ -91,6 +91,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--n-shards", type=int, default=1)
     parser.add_argument(
         "--prose-only", action="store_true", help="write the preprocessed text and exit"
+    )
+    parser.add_argument(
+        "--entropy",
+        action="store_true",
+        help="also store the entropy of each predicted distribution",
     )
     parser.add_argument(
         "--preprocess-device", default="cuda", help="device for the sentence segmenter"
@@ -147,6 +152,7 @@ def main() -> int:
         batch_size=args.batch_size,
         dtype=getattr(torch, args.dtype),
         preprocessing=label,
+        entropy=args.entropy,
     )
     run = pipeline.scoring_run(scorer.metadata, prose_slug=prose.slug, date=args.date)
     print(f"=== run: {run.directory}\n=== prose: {prose.directory}")

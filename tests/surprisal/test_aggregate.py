@@ -58,3 +58,13 @@ class Tokenizer:
 def test_a_tokenization_that_differs_from_the_scored_one_is_refused() -> None:
     with pytest.raises(ValueError, match="does not reproduce"):
         token_offsets(Tokenizer(), "ab", np.array([7, 9], dtype=np.int32))  # type: ignore[arg-type]  # a stand-in with the one method used
+
+
+def test_variance_entropy_and_first_token_per_unit() -> None:
+    entropy = np.array([np.nan, 0.5, 1.0, 2.0, 3.0, 4.0, 4.0], dtype=np.float32)
+    table = aggregate(SURPRISAL, OFFSETS, TEXT, SENTENCES, entropy=entropy)
+    # The second sentence holds tokens 2-4 with surprisal 2, 3, 4.
+    assert table.loc[1, "surprisal_var"] == pytest.approx(2 / 3)
+    assert table.loc[1, "entropy_per_token"] == pytest.approx(2.0)
+    assert table["first_token"].tolist() == [0, 2, 5]
+    assert np.isnan(aggregate(SURPRISAL, OFFSETS, TEXT, SENTENCES)["entropy_per_token"]).all()

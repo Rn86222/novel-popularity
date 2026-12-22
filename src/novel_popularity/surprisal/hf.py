@@ -72,6 +72,7 @@ class HFSurprisalScorer:
         context_prefix: int = DEFAULT_CONTEXT_PREFIX,
         batch_size: int = 1,
         preprocessing: str,
+        entropy: bool = False,
     ) -> None:
         if context_prefix < 1:
             raise ValueError("context_prefix must be at least 1")
@@ -114,6 +115,7 @@ class HFSurprisalScorer:
             torch_version=torch.__version__,
             preprocessing=preprocessing,
             batch_size=batch_size,
+            entropy=entropy,
         )
 
     def tokenize(self, text: str) -> npt.NDArray[np.int32]:
@@ -125,6 +127,7 @@ class HFSurprisalScorer:
         token_ids = self.tokenize(text)
         n_tokens = int(token_ids.shape[0])
         surprisal = np.full(n_tokens, np.nan, dtype=np.float32)
+        entropy = np.full(n_tokens, np.nan, dtype=np.float32) if self.metadata.entropy else None
 
         ids = torch.from_numpy(token_ids.astype(np.int64)).to(self._device)
         windows = list(iter_windows(n_tokens, self.window_size, self.context_prefix))
@@ -133,12 +136,15 @@ class HFSurprisalScorer:
             with torch.inference_mode():
                 logits = self._model(input_ids=batch_ids).logits
             for row, window in enumerate(batch):
-                surprisal[window.score_start : window.score_end] = _gather_surprisal(
+                scored, spread = gather(
                     logits[row],
                     batch_ids[row],
                     lo=window.score_start - window.start,
                     hi=window.score_end - window.start,
                 )
+                surprisal[window.score_start : window.score_end] = scored
+                if entropy is not None:
+                    entropy[window.score_start : window.score_end] = spread
             del logits
 
         return ScoredDocument(
@@ -146,6 +152,7 @@ class HFSurprisalScorer:
             surprisal=surprisal,
             metadata=self.metadata,
             doc_id=doc_id,
+            entropy=entropy,
         )
 
 
@@ -166,21 +173,24 @@ def _length(window: Window) -> int:
     return window.end - window.start
 
 
-def _gather_surprisal(
+def gather(
     logits: torch.Tensor, window_ids: torch.Tensor, *, lo: int, hi: int
-) -> npt.NDArray[np.float32]:
-    """``-log P`` of the observed tokens at local positions ``[lo, hi)``."""
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """``-log P`` of the observed tokens at local positions ``[lo, hi)``, and the entropy of
+    the distribution each was drawn against."""
     if lo < 1:
         raise ValueError(f"cannot score local position {lo}: nothing precedes it")
 
-    out = np.empty(hi - lo, dtype=np.float32)
+    surprisal = np.empty(hi - lo, dtype=np.float32)
+    entropy = np.empty(hi - lo, dtype=np.float32)
     for start in range(lo, hi, _LOGIT_SLICE):
         end = min(start + _LOGIT_SLICE, hi)
         log_probs = torch.log_softmax(logits[start - 1 : end - 1].float(), dim=-1)
         targets = window_ids[start:end].unsqueeze(-1)
         picked = log_probs.gather(-1, targets).squeeze(-1)
-        out[start - lo : end - lo] = (-picked).cpu().numpy()
-    return out
+        surprisal[start - lo : end - lo] = (-picked).cpu().numpy()
+        entropy[start - lo : end - lo] = (-(log_probs.exp() * log_probs).sum(-1)).cpu().numpy()
+    return surprisal, entropy
 
 
 @contextmanager

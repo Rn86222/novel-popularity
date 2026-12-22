@@ -81,6 +81,9 @@ def scoring_run(metadata: ScoringMetadata, *, prose_slug: str, date: str) -> Run
         "preprocessing": metadata.preprocessing,
         "prose_run": prose_slug,
     }
+    if metadata.entropy:
+        # Only when set, so runs made before entropy existed keep their settings.
+        settings["entropy"] = True
     model_name = metadata.model_id.split("/")[-1]
     return resolve_run(
         "scores",
@@ -335,7 +338,9 @@ def aggregate_units(scores: Path, *, force: bool = False, shard: int = 0, n_shar
         tables = []
         for level, spans in levels.items():
             if spans:
-                table = aggregate(document.surprisal, offsets, stored.text, spans)
+                table = aggregate(
+                    document.surprisal, offsets, stored.text, spans, entropy=document.entropy
+                )
                 table.insert(0, "level", level)
                 if level == "chapter":
                     table["title"] = [c.title for c in stored.chapters]
@@ -355,6 +360,7 @@ SCORE_SETTINGS = (
     "batch_size",
     "preprocessing",
     "prose_run",
+    "entropy",
 )
 
 
