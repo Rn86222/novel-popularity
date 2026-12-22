@@ -207,3 +207,22 @@ def test_length_residuals_remove_an_exact_log_length_trend() -> None:
     residuals = length_residuals(2.0 + 3.0 * np.log(n_tokens), n_tokens)
     assert np.abs(residuals).max() < 1e-9
     assert length_residuals(values, n_tokens).mean() == pytest.approx(0.0)
+
+
+def test_token_measures_alone_match_those_taken_with_samples() -> None:
+    alone = measure_and_sample(
+        _NextIdModel(32),
+        TOKEN_IDS,
+        RANGES,
+        [1, 2],
+        context_tokens=4,
+        n_samples=0,
+        max_new_tokens=5,
+        new_cache=_Cache,
+        generators=[],
+        is_done=lambda row: False,
+        device=torch.device("cpu"),
+    )
+    with_samples = _run(_NextIdModel(32), [1, 2])
+    assert [r.token for r in alone] == [r.token for r in with_samples]
+    assert all(r.continuations == [] for r in alone)

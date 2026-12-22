@@ -7,6 +7,7 @@ from .features import (
     feature_columns,
     half_features,
     level_and_spread,
+    measures_in,
     reliability,
 )
 from .prediction import (
@@ -39,6 +40,7 @@ __all__ = [
     "grouped_folds",
     "half_features",
     "level_and_spread",
+    "measures_in",
     "percentile_interval",
     "reliability",
     "ridge_path",

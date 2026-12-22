@@ -59,7 +59,8 @@ def measure_and_sample(
     Each context is read once into ``new_cache()`` and the cache copied: one copy reads on
     through the sentence, the other is repeated for the samples. Samples are drawn at
     temperature 1, sample ``s * n_samples + k`` from ``generators[s * n_samples + k]``, and a
-    sample stops when ``is_done`` says so or at ``max_new_tokens``. ``new_cache()`` must hold
+    sample stops when ``is_done`` says so or at ``max_new_tokens``. With ``n_samples`` 0 only
+    the token measures are computed. ``new_cache()`` must hold
     the context plus the longer of the sentence and ``max_new_tokens``.
     """
     if len(generators) != len(sentences) * n_samples:
@@ -80,6 +81,9 @@ def measure_and_sample(
         )
     first: torch.Tensor = read.logits[:, -1]  # type: ignore[attr-defined]  # HF ModelOutput
 
+    if n_samples == 0:
+        token = _token_measures(model, cache, first, targets, context_tokens, device)
+        return [SentenceResult(token=t, continuations=[]) for t in token]
     token = _token_measures(model, copy.deepcopy(cache), first, targets, context_tokens, device)
     _repeat_rows(cache, n_samples)
     probs = torch.softmax(first.float(), dim=-1).repeat_interleave(n_samples, dim=0)

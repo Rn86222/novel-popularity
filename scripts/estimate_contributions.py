@@ -80,7 +80,8 @@ def main() -> int:
         pd.read_parquet(args.features / "books.parquet"), args.outcome, args.min_ratings
     )
     covariates = covariate_table(books).to_numpy(np.float64)
-    features = {m: books[feature_columns(m)].to_numpy(np.float64) for m in MEASURES}
+    measured = [m for m in MEASURES if all(c in books.columns for c in feature_columns(m))]
+    features = {m: books[feature_columns(m)].to_numpy(np.float64) for m in measured}
     groups = pd.factorize(books["author"])[0].astype(np.int64)
 
     run = resolve_run(
@@ -134,7 +135,7 @@ def main() -> int:
     reliability(first.drop(columns="half"), second.drop(columns="half")).to_csv(
         destination / "reliability.csv", header=["reliability"]
     )
-    columns = [c for m in MEASURES for c in feature_columns(m)]
+    columns = [c for m in measured for c in feature_columns(m)]
     books[columns].corr().to_csv(destination / "feature_correlations.csv")
     logger.info("wrote %s", destination)
     return 0

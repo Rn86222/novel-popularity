@@ -31,7 +31,7 @@ def covariate_table(books: pd.DataFrame) -> pd.DataFrame:
     if missing.all():
         raise ValueError("no author entry gives a birth year")
     table = pd.DataFrame(index=books.index)
-    for measure in MEASURES:
+    for measure in [m for m in MEASURES if f"{m}_mean" in books.columns]:
         table[f"{measure}_mean"] = books[f"{measure}_mean"]
         table[f"{measure}_sd"] = books[f"{measure}_sd"]
     table["log_chars"] = np.log(books["n_chars"].astype(np.float64))

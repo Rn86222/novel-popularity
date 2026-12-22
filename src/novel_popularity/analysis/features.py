@@ -12,6 +12,12 @@ MEASURES = ("s_tok", "s_sem", "h_tok", "h_sem", "u")
 SHAPE_NAMES = ("V", "R", "M")
 
 
+def measures_in(columns: object) -> list[str]:
+    """The measures among ``columns``, in the plan's order: a run may measure only some."""
+    present = set(columns)  # type: ignore[call-overload]  # any iterable of names
+    return [m for m in MEASURES if m in present]
+
+
 def feature_columns(measure: str) -> list[str]:
     return [f"{measure}_{name}" for name in SHAPE_NAMES]
 
@@ -31,7 +37,7 @@ def book_features(
     positions = sentences["tau"].to_numpy(np.float64)
     n_tokens = sentences["n_tokens"].to_numpy(np.int64)
     result: dict[str, float] = {}
-    for measure in MEASURES:
+    for measure in measures_in(sentences.columns):
         values = sentences[measure].to_numpy(np.float64)
         if measure in LENGTH_ADJUSTED:
             values = length_residuals(values, n_tokens)
@@ -48,7 +54,7 @@ def book_features(
 def level_and_spread(sentences: pd.DataFrame) -> dict[str, float]:
     """Mean and standard deviation of each measure before the length adjustment."""
     result: dict[str, float] = {}
-    for measure in MEASURES:
+    for measure in measures_in(sentences.columns):
         values = sentences[measure].to_numpy(np.float64)
         result[f"{measure}_mean"] = float(values.mean())
         result[f"{measure}_sd"] = float(values.std())
