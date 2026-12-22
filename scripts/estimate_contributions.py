@@ -36,6 +36,7 @@ from novel_popularity.analysis import (
     feature_columns,
     percentile_interval,
     reliability,
+    split_halves,
 )
 from novel_popularity.config import ensure_dir, resolve_run, today
 
@@ -134,13 +135,11 @@ def main() -> int:
     intervals.insert(0, "estimate", pd.Series(point))
     intervals.to_csv(destination / "intervals.csv")
 
-    halves = pd.read_parquet(args.features / "halves.parquet")
-    kept = halves[halves["text_id"].isin(books["text_id"])]
-    first = kept[kept["half"] == 1].set_index("text_id").sort_index()
-    second = kept[kept["half"] == 2].set_index("text_id").sort_index()
-    reliability(first.drop(columns="half"), second.drop(columns="half")).to_csv(
-        destination / "reliability.csv", header=["reliability"]
-    )
+    halves_path = args.features / "halves.parquet"
+    if halves_path.exists():
+        halves = pd.read_parquet(halves_path)
+        first, second = split_halves(halves[halves["text_id"].isin(books["text_id"])])
+        reliability(first, second).to_csv(destination / "reliability.csv", header=["reliability"])
     columns = [c for m in measured for c in feature_columns(m)]
     books[columns].corr().to_csv(destination / "feature_correlations.csv")
     logger.info("wrote %s", destination)

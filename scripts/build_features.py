@@ -3,7 +3,8 @@
 The token quantities come from scoring runs made with --entropy (and their unit tables from
 scripts/aggregate_units.py), the semantic ones from scripts/measure_semantic.py. Writes
 outputs/features/<run>/books.parquet (one row per book measured by every source given) and
-the same features from each half of the sentences to halves.parquet, for the reliability check.
+the semantic features from each half of their sentences to halves.parquet, for the
+reliability check.
 
 rye run python scripts/build_features.py --matches <matches.parquet> \
     [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] \
@@ -120,17 +121,18 @@ def main() -> int:
         n_permutations=args.n_permutations,
     )
     books = pd.read_parquet(args.matches, columns=BOOK_COLUMNS).set_index("text_id")
-    sources: list[dict[int, pd.DataFrame]] = []
+    # Halves only for the semantic quantities: the token ones are exact on every sentence.
+    sources: list[tuple[dict[int, pd.DataFrame], bool]] = []
     if args.scores:
-        sources.append(token_tables(args.scores))
+        sources.append((token_tables(args.scores), False))
     if args.semantic:
-        sources.append(semantic_tables(args.semantic))
-    common = sorted(set.intersection(*(set(tables) for tables in sources)))
+        sources.append((semantic_tables(args.semantic), True))
+    common = sorted(set.intersection(*(set(tables) for tables, _ in sources)))
     logger.info("%d books are measured by every source given", len(common))
 
     rows: list[dict[str, object]] = []
     halves: list[dict[str, object]] = []
-    short = {t for t in common if too_short(int(sources[0][t]["span_words"].iloc[0]), params)}
+    short = {t for t in common if too_short(int(sources[0][0][t]["span_words"].iloc[0]), params)}
     if short:
         logger.warning("%d books are too short for a window or the chunks; left out", len(short))
     common = [t for t in common if t not in short]
@@ -138,19 +140,21 @@ def main() -> int:
         row: dict[str, object] = {
             "text_id": text_id,
             **{str(k): v for k, v in books.loc[text_id].to_dict().items()},
-            "n_chars": int(sources[0][text_id]["text_chars"].iloc[0]),
+            "n_chars": int(sources[0][0][text_id]["text_chars"].iloc[0]),
         }
         first: dict[str, object] = {"text_id": text_id, "half": 1}
         second: dict[str, object] = {"text_id": text_id, "half": 2}
-        for stream, tables in enumerate(sources):
+        for stream, (tables, split) in enumerate(sources):
             sentences = tables[text_id]
             row |= level_and_spread(sentences)
             row |= book_features(sentences, params, book_rng(args.seed, text_id, 10 * stream))
-            a, b = half_features(sentences, params, args.seed, text_id, stream=stream + 1)
-            first |= a
-            second |= b
+            if split:
+                a, b = half_features(sentences, params, args.seed, text_id, stream=stream + 1)
+                first |= a
+                second |= b
         rows.append(row)
-        halves += [first, second]
+        if len(first) > 2:
+            halves += [first, second]
 
     run = resolve_run(
         "features",
@@ -166,7 +170,8 @@ def main() -> int:
     ).save()
     destination = ensure_dir(run.directory)
     pd.DataFrame(rows).to_parquet(destination / "books.parquet", index=False)
-    pd.DataFrame(halves).to_parquet(destination / "halves.parquet", index=False)
+    if halves:
+        pd.DataFrame(halves).to_parquet(destination / "halves.parquet", index=False)
     logger.info("wrote features of %d books to %s", len(rows), destination)
     return 0
 
