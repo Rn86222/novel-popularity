@@ -8,7 +8,7 @@ the same features from each half of the sentences to halves.parquet, for the rel
 rye run python scripts/build_features.py --matches <matches.parquet> \
     [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] \
     --n-windows <n> --window-chars <n> --smoothing-width <w> --min-trend-length <n> \
-    --n-permutations <P> --seed <seed>
+    --chunk-chars <n> --n-parts <n> --n-permutations <P> --seed <seed>
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from novel_popularity.analysis import (
     half_features,
     level_and_spread,
 )
+from novel_popularity.analysis.shape import too_short
 from novel_popularity.config import ensure_dir, output_dir, resolve_run, today
 from novel_popularity.measures import token_sentences
 from novel_popularity.pipeline import StoredProse, units_dir
@@ -98,6 +99,8 @@ def main() -> int:
     parser.add_argument("--window-chars", type=int, required=True, help="window size in chars")
     parser.add_argument("--smoothing-width", type=int, required=True, help="w, odd")
     parser.add_argument("--min-trend-length", type=int, required=True, help="trendet's window_size")
+    parser.add_argument("--chunk-chars", type=int, required=True, help="chunk size in chars")
+    parser.add_argument("--n-parts", type=int, required=True, help="parts for the speed trend")
     parser.add_argument("--n-permutations", type=int, required=True, help="P")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--date", default=today())
@@ -111,6 +114,8 @@ def main() -> int:
         window_chars=args.window_chars,
         smoothing_width=args.smoothing_width,
         min_trend_length=args.min_trend_length,
+        chunk_chars=args.chunk_chars,
+        n_parts=args.n_parts,
         n_permutations=args.n_permutations,
     )
     books = pd.read_parquet(args.matches, columns=BOOK_COLUMNS).set_index("text_id")
@@ -124,10 +129,10 @@ def main() -> int:
 
     rows: list[dict[str, object]] = []
     halves: list[dict[str, object]] = []
-    too_short = [t for t in common if int(sources[0][t]["span_chars"].iloc[0]) <= args.window_chars]
-    if too_short:
-        logger.warning("%d books are no longer than one window and are left out", len(too_short))
-    common = [t for t in common if t not in set(too_short)]
+    short = {t for t in common if too_short(int(sources[0][t]["span_chars"].iloc[0]), params)}
+    if short:
+        logger.warning("%d books are too short for a window or the chunks; left out", len(short))
+    common = [t for t in common if t not in short]
     for text_id in tqdm(common, desc="features", unit="book"):
         row: dict[str, object] = {
             "text_id": text_id,
@@ -155,7 +160,7 @@ def main() -> int:
             **vars(params),
             "seed": args.seed,
         },
-        (f"n{args.n_windows}-c{args.window_chars}-w{args.smoothing_width}",),
+        (f"n{args.n_windows}-c{args.window_chars}-d{args.chunk_chars}",),
         date=args.date,
     ).save()
     destination = ensure_dir(run.directory)

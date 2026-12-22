@@ -9,7 +9,7 @@ from novel_popularity.analysis.shape import ShapeParams, shape_features, spearma
 from novel_popularity.measures.length import LENGTH_ADJUSTED, length_residuals
 
 MEASURES = ("s_tok", "s_sem", "h_tok", "h_sem", "u")
-SHAPE_NAMES = ("V", "R", "M")
+SHAPE_NAMES = ("V", "R", "M", "D", "F")
 
 
 def measures_in(columns: object) -> list[str]:
@@ -44,7 +44,7 @@ def book_features(
         shape = shape_features(values, positions, span_chars, params, rng)
         for name, value in zip(
             feature_columns(measure),
-            (shape.swing, shape.reversals, shape.reversal_size),
+            shape.as_tuple(),
             strict=True,
         ):
             result[name] = value

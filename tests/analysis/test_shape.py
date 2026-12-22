@@ -16,7 +16,9 @@ from novel_popularity.analysis.shape import (
     raw_shape,
     reversal_points,
     smooth,
+    speed_trend,
     standardise,
+    too_short,
     window_bounds,
     window_means,
 )
@@ -28,6 +30,8 @@ def params(**overrides: int) -> ShapeParams:
         "window_chars": 1_000,
         "smoothing_width": 3,
         "min_trend_length": 3,
+        "chunk_chars": 500,
+        "n_parts": 5,
         "n_permutations": 20,
     }
     return ShapeParams(**{**defaults, **overrides})
@@ -74,14 +78,41 @@ def test_a_trend_no_longer_than_the_minimum_is_not_a_reversal() -> None:
 
 def test_reversal_size_runs_through_the_ends_of_the_series() -> None:
     rise = np.arange(1.0, 11.0)
-    shape = raw_shape(np.concatenate([rise, rise[::-1][1:]]), params(smoothing_width=1))
+    series = np.concatenate([rise, rise[::-1][1:]])
+    shape = raw_shape(series, series, params(smoothing_width=1))
     # From 1 up to 10 at the peak and back to 1 at the end.
     assert (shape.reversals, shape.reversal_size) == (1.0, 9.0)
+
+
+def test_even_steps_have_no_volatility_and_no_speed_trend() -> None:
+    steady = np.arange(0.0, 21.0)
+    shape = raw_shape(steady, steady, params())
+    assert shape.volatility == pytest.approx(0.0)
+    assert speed_trend(steady, 5) == pytest.approx(0.0)
+
+
+def test_changes_that_grow_through_the_book_have_a_rising_speed_trend() -> None:
+    accelerating = np.cumsum(np.repeat([1.0, 2.0, 3.0, 4.0, 5.0], 4))
+    assert speed_trend(np.concatenate([[0.0], accelerating]), 5) == pytest.approx(1.0)
+
+
+def test_alternating_changes_are_volatile() -> None:
+    zigzag = np.tile([0.0, 1.0], 10)
+    # Differences alternate between +1 and -1.
+    assert raw_shape(zigzag, zigzag, params()).volatility == pytest.approx(
+        np.std(np.tile([1.0, -1.0], 10)[:19], ddof=1)
+    )
+
+
+def test_a_book_too_short_for_the_chunks_has_no_shape() -> None:
+    assert too_short(2_000, params())
+    assert not too_short(10_000, params())
 
 
 def test_a_trend_swings_more_than_its_shuffles() -> None:
     positions = (np.arange(400) + 0.5) / 400
     shape = shape_features(positions, positions, 10_000, params(), book_rng(1, 2))
+    assert shape.volatility < 0
     assert shape.swing > 0.5
 
 
@@ -99,7 +130,7 @@ def test_spearman_brown() -> None:
     assert spearman_brown(0.5) == pytest.approx(2 / 3)
 
 
-def test_every_measure_gets_three_features() -> None:
+def test_every_measure_gets_five_features() -> None:
     rng = np.random.default_rng(3)
     sentences = pd.DataFrame(
         {
@@ -110,5 +141,5 @@ def test_every_measure_gets_three_features() -> None:
         }
     )
     features = book_features(sentences, params(n_permutations=5), book_rng(5, 9))
-    assert len(features) == 3 * len(MEASURES)
+    assert len(features) == 5 * len(MEASURES)
     assert all(np.isfinite(v) for v in features.values())

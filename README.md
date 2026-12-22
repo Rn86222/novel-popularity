@@ -60,7 +60,7 @@ rye run python scripts/audit_matches.py outputs/goodreads/<run> --n <n> --seed <
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <p_theta> --dtype <dtype> --window-size <n> --context-prefix <L> --entropy --min-words <n> [--max-words <n>] --n-books 100000 --only-matched <matches.parquet>   # S_tok・H_tok・U のもとになるトークンごとの surprisal と entropy（語数の範囲ごとに1回）
 rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文ごとの surprisal の平均・分散と entropy の平均
 rye run python scripts/measure_semantic.py --matches <matches.parquet> --prose-run <slug> [<slug> ...] --min-words <W_min> --max-words <W_max> --model <p_theta> --dtype <dtype> --context-tokens <L> --n-sentences <m> --n-continuations <K> --max-new-tokens <T_max> --embedder <e> --batch-size <n> --seed <seed>   # 選んだ文の S_sem・H_sem（GPU、再開可）
-rye run python scripts/build_features.py --matches <matches.parquet> [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] --n-windows <N> --window-chars <c> --smoothing-width <w> --min-trend-length <lambda> --n-permutations <P> --seed <seed>   # 本ごとの系列の形の特徴量と二分割の特徴量
+rye run python scripts/build_features.py --matches <matches.parquet> [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] --n-windows <N> --window-chars <c> --smoothing-width <w> --min-trend-length <lambda> --chunk-chars <d> --n-parts <n_part> --n-permutations <P> --seed <seed>   # 本ごとの系列の形の特徴量と二分割の特徴量
 rye run python scripts/estimate_contributions.py --features outputs/features/<run> --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> --inner-folds <n> --alphas <a> ... --n-boot <N_boot> --seed <seed>   # 単独・独自・重なりの寄与と信頼区間（再開可）
 ```
 

@@ -22,6 +22,14 @@
   - 段落の SBERT 埋め込みと、それより前の全段落の埋め込みの平均とのコサイン距離を、意味的な新しさとした。
   - PG19 の 28,606冊で、新しさの推移の volume（推移の分散）は読者規模と偏相関 ρ = 0.32、speed は ρ = 0.19 だった。circuitousness（総経路長 ÷ 正味の変位）は、長さを統制しない ρ = 0.41 が統制後に 0.11 に下がった。
   - 読者規模の操作的な定義は要旨に書かれていない。
+- **Berger, Kim, Meyer (2021), "What Makes Content Engaging? How Emotional Dynamics Shape Success", Journal of Consumer Research 48(2): 235–250** ([doi](https://doi.org/10.1093/jcr/ucab010))
+  - 連続する区切り（主な分析は500語の区切り100個）ごとの感情の値の、隣り合う区切りの差の標準偏差をボラティリティとした。
+  - 映画 4,000本以上で、ボラティリティは IMDb の評価と正に関係した（b = 9.31, p < .001, 偏 η² = .034）。長さ・ジャンル・感情の平均と標準偏差・頂点・終わり・公開年・予算を統制すると係数は約3分の1になったが有意だった。区切りの数や大きさ、重なりのある窓に変えても結果は同様だった。区切りの順序を入れ替える実験でも評価が変わった。
+  - オンライン記事 32,085本では、それまでに読んだ段落のボラティリティが、読み続けることと正に関係した。
+  - 向きの変わる回数をボラティリティの代わりに入れると効果はなく、全体の標準偏差はボラティリティより説明力が小さかった。
+- **Laurino Dos Santos, Berger (2022), "The speed of stories: Semantic progression and narrative success", Journal of Experimental Psychology: General 151(8): 1833–1842** ([doi](https://doi.org/10.1037/xge0001171))
+  - 隣り合う250語の区切りの埋め込みの 1 − cos を速さとし、本文を5つの部分に分けて部分ごとに平均した。
+  - 映画 4万本以上とテレビ 1万話以上で、前半が遅く後半が速いものほど評価が高かった（部分の番号に対する速さの傾きの係数 1.15, SE .29, p < .001）。公開年・上映時間・ジャンル・予算・評価数を統制し、区切りの大きさ、部分の数、埋め込みを変えても結果は同様だった。
 - **Zimmerman (2026), "Semantic Novelty Trajectories in 80,000 Books: A Cross-Corpus Embedding Analysis", arXiv:2603.01791** ([arXiv](https://arxiv.org/abs/2603.01791))
   - 81,526冊（PG19 28,730冊、Books3 52,796冊）で同じ新しさを測った。
   - Books3 の読者の評価と平均の新しさの相関は r = −0.002 だった。
@@ -185,6 +193,7 @@ surprisal では大きいモデルほど読み時間への当てはまりが悪�
 
 - **意味的類似度で調整した surprisal:** Meister, Giulianelli, Pimentel (2024)（2.3節）。
 - **UID の仮の定義（文の中の surprisal の分散）:** Meister et al. (2021)（2.1節）。
+- **振れ幅・ボラティリティ・速さの推移の測り方:** 重ならない区切りの系列から求めることと各定義は、Zimmerman (2026)、Berger, Kim, Meyer (2021)、Laurino Dos Santos, Berger (2022)（1節）に従う。
 - **反転の数と大きさの測り方:** Knight, Rocklage, Bart (2024) の補足資料「Details on Trendet Reversal Measure Construction」。同じ大きさの重なりのある窓100個、3点の移動平均、trendet による傾向の検出、末尾に平らな20点を足すこと、同じ向きの傾向が続くときの扱い、両端を含めた反転の大きさを、ここから取った。傾向とみなす最低の長さ（trendet の `window_size`）の値は補足資料に書かれていない。trendet は A. Bartolome del Canto (2020), https://github.com/alvarobartt/trendet（`identify_all_trends` を移植した）。
 - **文の長さの影響を除く理由（長さで割っても長さとの相関が残る）:** Keller (2004)。書誌は [pipeline.md](pipeline.md) での引用によるもので、一次資料では未確認である。
 - **文の埋め込み:** Reimers & Gurevych (2019), "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks", EMNLP-IJCNLP 2019。書誌は一次資料で未確認である。
