@@ -22,10 +22,12 @@ def sentence_token_ranges(offsets: Offsets, spans: Sequence[tuple[int, int]]) ->
     return np.stack([starts, ends], axis=1).astype(np.int64)
 
 
-def first_with_full_context(ranges: TokenRanges, context_tokens: int) -> int:
-    """Index of the first sentence with at least ``context_tokens`` tokens before it."""
-    eligible = np.flatnonzero(ranges[:, 0] >= context_tokens)
-    return int(eligible[0]) if len(eligible) else len(ranges)
+def first_with_full_context(first_tokens: npt.ArrayLike, context_tokens: int) -> int:
+    """Index of the first sentence with at least ``context_tokens`` tokens before it, given
+    the position of each sentence's first token in text order; their number if none has."""
+    starts = np.asarray(first_tokens)
+    eligible = np.flatnonzero(starts >= context_tokens)
+    return int(eligible[0]) if len(eligible) else len(starts)
 
 
 def select_evenly(first: int, n_sentences: int, n_selected: int) -> npt.NDArray[np.int64]:
@@ -39,10 +41,9 @@ def select_evenly(first: int, n_sentences: int, n_selected: int) -> npt.NDArray[
     return np.asarray(picks, dtype=np.int64)
 
 
-def positions(
-    spans: Sequence[tuple[int, int]], selected: npt.NDArray[np.int64], first: int, text_length: int
-) -> npt.NDArray[np.float64]:
-    """Midpoint of each selected sentence, as a share of the text from sentence ``first`` on."""
-    origin = spans[first][0]
-    mids = np.asarray([(spans[i][0] + spans[i][1]) / 2 for i in selected], dtype=np.float64)
-    return (mids - origin) / (text_length - origin)
+def positions(spans: npt.ArrayLike, origin: int, text_length: int) -> npt.NDArray[np.float64]:
+    """Midpoint of each ``(start, end)`` span as a share of the text from ``origin`` on: the
+    start of the first sentence with a full context."""
+    bounds = np.asarray(spans, dtype=np.float64).reshape(-1, 2)
+    result: npt.NDArray[np.float64] = (bounds.mean(axis=1) - origin) / (text_length - origin)
+    return result

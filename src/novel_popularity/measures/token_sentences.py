@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
+
+from .selection import first_with_full_context, positions
 
 
 def token_sentences(units: pd.DataFrame, *, context_tokens: int, text_length: int) -> pd.DataFrame:
@@ -18,13 +19,12 @@ def token_sentences(units: pd.DataFrame, *, context_tokens: int, text_length: in
     sentences = units[units["level"] == "sentence"].sort_values("unit")
     if sentences["entropy_per_token"].isna().all():
         raise ValueError("the scoring run stored no entropy; score it with --entropy")
-    eligible = np.flatnonzero(sentences["first_token"].to_numpy() >= context_tokens)
-    if not len(eligible):
+    first = first_with_full_context(sentences["first_token"], context_tokens)
+    if first == len(sentences):
         return pd.DataFrame()
-    kept = sentences.iloc[eligible[0] :]
+    kept = sentences.iloc[first:]
     kept = kept[(kept["n_tokens"] > 0) & (kept["n_scored"] == kept["n_tokens"])]
-    origin = int(sentences["start"].iloc[eligible[0]])
-    middle = (kept["start"].to_numpy() + kept["end"].to_numpy()) / 2
+    origin = int(sentences["start"].iloc[first])
     return pd.DataFrame(
         {
             "sentence": kept["unit"].to_numpy(),
@@ -34,7 +34,7 @@ def token_sentences(units: pd.DataFrame, *, context_tokens: int, text_length: in
             "s_tok": kept["surprisal_per_token"].to_numpy(),
             "h_tok": kept["entropy_per_token"].to_numpy(),
             "u": kept["surprisal_var"].to_numpy(),
-            "tau": (middle - origin) / (text_length - origin),
+            "tau": positions(kept[["start", "end"]].to_numpy(), origin, text_length),
             "text_chars": text_length,
         }
     )

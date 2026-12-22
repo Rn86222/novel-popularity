@@ -107,7 +107,7 @@ def measure_book(
     offsets = np.asarray(encoded["offset_mapping"], dtype=np.int64).reshape(-1, 2)
     spans = list(stored.sentences)
     ranges = sentence_token_ranges(offsets, spans)
-    first = first_with_full_context(ranges, args.context_tokens)
+    first = first_with_full_context(ranges[:, 0], args.context_tokens)
     if first >= len(spans):
         logger.warning("%d has no sentence after %d tokens", stored.text_id, args.context_tokens)
         return None
@@ -163,7 +163,7 @@ def measure_book(
             )
     logger.info("%d: %d sentences, seconds by stage %s", stored.text_id, len(rows), timer.totals)
     table = pd.DataFrame(rows)
-    table["tau"] = positions(spans, np.asarray(selected, dtype=np.int64), first, len(stored.text))
+    table["tau"] = positions([spans[i] for i in selected], spans[first][0], len(stored.text))
     table["text_chars"] = len(stored.text)
     return table
 
