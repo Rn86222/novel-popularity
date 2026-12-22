@@ -62,7 +62,7 @@ rye run python scripts/aggregate_units.py outputs/scores/<run>   # 文ごとの 
 rye run python scripts/measure_semantic.py --matches <matches.parquet> --prose-run <slug> [<slug> ...] --min-words <W_min> --max-words <W_max> --model <p_theta> --dtype <dtype> --context-tokens <L> --n-sentences <m> --n-continuations <K> --max-new-tokens <T_max> --embedder <e> --batch-size <n> --seed <seed>   # 選んだ文の S_sem・H_sem（GPU、再開可）
 rye run python scripts/build_features.py --matches <matches.parquet> [--scores outputs/scores/<run> ...] [--semantic outputs/semantic_measures/<run> ...] --volatility-chunk-words 500 --speed-chunk-words 250 --n-parts 5 --n-windows 100 --window-words 10000 --smoothing-width 3 --min-trend-length <lambda> --n-permutations <P> --seed <seed>   # 本ごとの系列の形の特徴量と二分割の特徴量
 rye run python scripts/compare_reliability.py outputs/features/<run> [...] --n-boot <n> --level <share> --seed <seed>   # 特徴量の二分割の信頼性を並べる
-rye run python scripts/estimate_contributions.py --features outputs/features/<run> --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> --inner-folds <n> --alphas <a> ... --n-boot <N_boot> --seed <seed>   # 単独・独自・重なりの寄与と信頼区間（再開可）
+rye run python scripts/estimate_contributions.py --features outputs/features/<run> --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> --inner-folds <n> --alphas <a> ... --n-boot <N_boot> --seed <seed> [--jobs <n>]   # 単独・独自・重なりの寄与と信頼区間（再開可）
 ```
 
 ## 構成

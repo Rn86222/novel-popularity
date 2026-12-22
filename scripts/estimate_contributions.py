@@ -6,7 +6,7 @@ and feature_correlations.csv to outputs/estimates/<run>.
 
 rye run python scripts/estimate_contributions.py --features outputs/features/<run> \
     --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> \
-    --inner-folds <n> --alphas <a> <a> ... --n-boot <N_boot> --seed <seed>
+    --inner-folds <n> --alphas <a> <a> ... --n-boot <N_boot> --seed <seed> [--jobs <n>]
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ import argparse
 import json
 import logging
 import os
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import partial
 from pathlib import Path
 
 # The ridge fits are small: multithreaded BLAS on a busy machine made one estimate over a
@@ -60,6 +62,13 @@ def outcome(
     return kept, kept["average_rating"].to_numpy(np.float64)
 
 
+def save_draws(resample: partial[pd.DataFrame], draws: range, path: Path) -> None:
+    """Written under another name first, so an interrupted file is not taken as finished."""
+    partial_path = path.with_suffix(".tmp")
+    resample(draws=draws).to_parquet(partial_path, index=False)
+    partial_path.replace(path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--features", type=Path, required=True)
@@ -71,6 +80,7 @@ def main() -> int:
     parser.add_argument("--alphas", type=float, nargs="+", required=True)
     parser.add_argument("--n-boot", type=int, required=True, help="N_boot, at least 1000")
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--jobs", type=int, default=1, help="bootstrap processes")
     parser.add_argument("--date", default=today())
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -117,20 +127,28 @@ def main() -> int:
 
     # Saved in chunks, so an interrupted run keeps the resamples it finished.
     chunks = ensure_dir(destination / "bootstrap")
-    for start in tqdm(range(0, args.n_boot, BOOT_CHUNK), desc="bootstrap", unit="chunk"):
-        path = chunks / f"{start:06d}.parquet"
-        if path.exists():
-            continue
-        author_bootstrap(
-            covariates,
-            features,
-            target,
-            groups,
-            params,
-            n_boot=args.n_boot,
-            seed=bootstrap_seed,
-            draws=range(start, min(start + BOOT_CHUNK, args.n_boot)),
-        ).to_parquet(path, index=False)
+    resample = partial(
+        author_bootstrap,
+        covariates,
+        features,
+        target,
+        groups,
+        params,
+        n_boot=args.n_boot,
+        seed=bootstrap_seed,
+    )
+    with ProcessPoolExecutor(args.jobs) as pool:
+        futures = [
+            pool.submit(
+                save_draws, resample, range(start, min(start + BOOT_CHUNK, args.n_boot)), path
+            )
+            for start in range(0, args.n_boot, BOOT_CHUNK)
+            if not (path := chunks / f"{start:06d}.parquet").exists()
+        ]
+        for future in tqdm(
+            as_completed(futures), total=len(futures), desc="bootstrap", unit="chunk"
+        ):
+            future.result()
     draws = pd.concat([pd.read_parquet(p) for p in sorted(chunks.glob("*.parquet"))])
     draws.to_parquet(destination / "bootstrap.parquet", index=False)
     intervals = percentile_interval(draws)
