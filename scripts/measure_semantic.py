@@ -245,6 +245,11 @@ def main() -> int:
     parser.add_argument(
         "--text-ids", type=int, nargs="+", default=None, help="measure only these books"
     )
+    parser.add_argument(
+        "--reverse",
+        action="store_true",
+        help="start from the last book, to share a run with a process starting from the first",
+    )
     parser.add_argument("--date", default=today())
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -312,7 +317,11 @@ def main() -> int:
     ending = ending_tokens(lm)
     pending = [t for t in books if not (destination / f"{t}.parquet").exists()]
     logger.info("%d of %d books to measure into %s", len(pending), len(books), destination)
+    if args.reverse:
+        pending.reverse()
     for text_id in tqdm(pending, desc="measuring", unit="book"):
+        if (destination / f"{text_id}.parquet").exists():
+            continue  # Written since the start by a process from the other end.
         path = next(
             (d / f"{text_id}.json" for d in prose if (d / f"{text_id}.json").exists()), None
         )
