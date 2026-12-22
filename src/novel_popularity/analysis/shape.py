@@ -1,9 +1,9 @@
 """Shape of a measure's series within a book (docs/research-plan.md).
 
-Two series are made from a book's standardised values. Consecutive chunks of one size give
-the swing (after Zimmerman 2026), the volatility (Berger, Kim & Meyer 2021) and the trend in
-speed (Laurino Dos Santos & Berger 2022); overlapping windows of one size give the number and
-size of reversals (Knight, Rocklage & Bart 2024)."""
+Each feature is read from the series its source used: paragraphs for the swing (Zimmerman
+2026), consecutive chunks of words for the volatility (Berger, Kim & Meyer 2021) and the trend
+in speed (Laurino Dos Santos & Berger 2022), and overlapping windows of words for the number
+and size of reversals (Knight, Rocklage & Bart 2024)."""
 
 from __future__ import annotations
 
@@ -18,30 +18,31 @@ FloatArray = npt.NDArray[np.float64]
 
 @dataclass(frozen=True)
 class ShapeParams:
+    volatility_chunk_words: int
+    """Size of the consecutive chunks for the volatility (Berger et al.: 500)."""
+    speed_chunk_words: int
+    """Size of the consecutive chunks for the speed trend (Laurino Dos Santos & Berger: 250)."""
+    n_parts: int
+    """Parts of the book over which the speed of change is compared (their 5)."""
     n_windows: int
-    """Windows the series is averaged over; they overlap as much as a book's length needs."""
-    window_chars: int
-    """Size of every window, in characters of text, the same for every book."""
+    """Windows for the reversals; they overlap as much as a book's length needs (Knight: 100)."""
+    window_words: int
+    """Size of every window (Knight et al.: 10,000)."""
     smoothing_width: int
-    """Points in the moving average, odd."""
+    """Points in the moving average, odd (Knight et al.: 3)."""
     min_trend_length: int
     """trendet's ``window_size``: a trend must run longer than this many points."""
-    chunk_chars: int
-    """Size of the consecutive chunks, in characters of text."""
-    n_parts: int
-    """Parts of the book over which the speed of change is compared."""
     n_permutations: int
     """``P``"""
 
     def __post_init__(self) -> None:
-        if self.chunk_chars < 1:
-            raise ValueError("chunk_chars must be positive")
+        for name in ("volatility_chunk_words", "speed_chunk_words", "window_words"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be positive")
         if self.n_parts < 2:
             raise ValueError("n_parts must be at least 2")
         if self.n_windows < 3:
             raise ValueError("n_windows must be at least 3")
-        if self.window_chars < 1:
-            raise ValueError("window_chars must be positive")
         if self.smoothing_width < 1 or self.smoothing_width % 2 == 0:
             raise ValueError(
                 f"smoothing_width must be odd and positive, got {self.smoothing_width}"
@@ -182,9 +183,11 @@ def chunk_bounds(n_chunks: int) -> FloatArray:
     return np.stack([edges[:-1], edges[1:]], axis=1)
 
 
-def n_chunks(span_chars: int, params: ShapeParams) -> int:
-    """Chunks of about ``chunk_chars`` covering the text: as many as fit whole."""
-    return span_chars // params.chunk_chars
+def paragraph_means(values: FloatArray, paragraphs: npt.NDArray[np.int64]) -> FloatArray:
+    """Mean of the values in each paragraph that holds any, in text order."""
+    _, group = np.unique(paragraphs, return_inverse=True)
+    means: FloatArray = np.bincount(group, weights=values) / np.bincount(group)
+    return means
 
 
 def speed_trend(chunks: FloatArray, n_parts: int) -> float:
@@ -197,57 +200,83 @@ def speed_trend(chunks: FloatArray, n_parts: int) -> float:
     return float(slope)
 
 
-def raw_shape(chunks: FloatArray, windows: FloatArray, params: ShapeParams) -> Shape:
-    """All five features of a chunk series and a window series, before the permutation
-    correction."""
+def reversals(windows: FloatArray, params: ShapeParams) -> tuple[float, float]:
+    """Number of reversal points of the smoothed windows and the mean change between
+    successive ones, both ends of the series included."""
     smoothed = smooth(windows, params.smoothing_width)
     points = reversal_points(smoothed, params.min_trend_length)
     path = sorted({0, *points, len(smoothed) - 1})
-    return Shape(
-        swing=float(np.mean(chunks**2)),
-        reversals=float(len(points)),
-        reversal_size=float(np.mean(np.abs(np.diff(smoothed[path])))),
-        volatility=float(np.std(np.diff(chunks), ddof=1)),
-        speed_trend=speed_trend(chunks, params.n_parts),
-    )
+    return float(len(points)), float(np.mean(np.abs(np.diff(smoothed[path]))))
+
+
+@dataclass(frozen=True)
+class Series:
+    """Where a book's sentences fall in each of the series a shape is read from."""
+
+    positions: FloatArray
+    paragraphs: npt.NDArray[np.int64]
+    volatility_chunks: FloatArray
+    speed_chunks: FloatArray
+    windows: FloatArray
+
+    @classmethod
+    def of(
+        cls,
+        positions: FloatArray,
+        paragraphs: npt.NDArray[np.int64],
+        span_words: int,
+        params: ShapeParams,
+    ) -> Series:
+        if too_short(span_words, params):
+            raise ValueError(f"a text of {span_words} words is too short for {params}")
+        return cls(
+            positions=positions,
+            paragraphs=paragraphs,
+            volatility_chunks=chunk_bounds(span_words // params.volatility_chunk_words),
+            speed_chunks=chunk_bounds(span_words // params.speed_chunk_words),
+            windows=window_bounds(params.n_windows, params.window_words / span_words),
+        )
+
+    def shape(self, standard: FloatArray, params: ShapeParams) -> Shape:
+        """All five features of standardised values, before the permutation correction."""
+        count, size = reversals(window_means(standard, self.positions, self.windows), params)
+        volatility = window_means(standard, self.positions, self.volatility_chunks)
+        speed = window_means(standard, self.positions, self.speed_chunks)
+        return Shape(
+            swing=float(np.mean(paragraph_means(standard, self.paragraphs) ** 2)),
+            reversals=count,
+            reversal_size=size,
+            volatility=float(np.std(np.diff(volatility), ddof=1)),
+            speed_trend=speed_trend(speed, params.n_parts),
+        )
 
 
 def shape_features(
     values: FloatArray,
-    positions: FloatArray,
-    span_chars: int,
+    series: Series,
     params: ShapeParams,
     rng: np.random.Generator,
 ) -> Shape:
-    """Shape of the series less its mean over ``P`` shuffles of the values across positions.
-
-    ``positions`` are shares of a text ``span_chars`` characters long. A text no longer than
-    one window, or too short for a chunk change in every part, has no shape.
-    """
-    chunk_count = n_chunks(span_chars, params)
-    if chunk_count - 1 < params.n_parts:
-        raise ValueError(f"{chunk_count} chunks leave a part of the book without a change")
-    chunks = chunk_bounds(chunk_count)
-    windows = window_bounds(params.n_windows, params.window_chars / span_chars)
-
-    def shape_of(standard: FloatArray) -> Shape:
-        return raw_shape(
-            window_means(standard, positions, chunks),
-            window_means(standard, positions, windows),
-            params,
-        )
-
+    """Shape of the values less its mean over ``P`` shuffles of them across positions."""
     standard = standardise(values)
-    observed = shape_of(standard)
+    observed = series.shape(standard, params)
     shuffled = np.asarray(
-        [shape_of(rng.permutation(standard)).as_tuple() for _ in range(params.n_permutations)]
+        [
+            series.shape(rng.permutation(standard), params).as_tuple()
+            for _ in range(params.n_permutations)
+        ]
     )
     return Shape(*(np.asarray(observed.as_tuple()) - shuffled.mean(axis=0)).tolist())
 
 
-def too_short(span_chars: int, params: ShapeParams) -> bool:
-    """Whether a text of ``span_chars`` characters has no shape under ``params``."""
-    return span_chars <= params.window_chars or n_chunks(span_chars, params) - 1 < params.n_parts
+def too_short(span_words: int, params: ShapeParams) -> bool:
+    """Whether a text of ``span_words`` words is too short for a window, for two volatility
+    chunk changes, or for a speed change in every part."""
+    return (
+        span_words <= params.window_words
+        or span_words // params.volatility_chunk_words < 3
+        or span_words // params.speed_chunk_words - 1 < params.n_parts
+    )
 
 
 def spearman_brown(half_correlation: float) -> float:

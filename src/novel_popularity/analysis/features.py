@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from novel_popularity.analysis.shape import ShapeParams, shape_features, spearman_brown
+from novel_popularity.analysis.shape import Series, ShapeParams, shape_features, spearman_brown
 from novel_popularity.measures.length import LENGTH_ADJUSTED, length_residuals
 
 MEASURES = ("s_tok", "s_sem", "h_tok", "h_sem", "u")
@@ -31,17 +31,21 @@ def book_features(
     sentences: pd.DataFrame, params: ShapeParams, rng: np.random.Generator
 ) -> dict[str, float]:
     """Shape features of every measure in ``sentences``, one book's measured sentences in text
-    order: ``tau``, ``span_chars`` (the length its positions are shares of), one column per
-    measure, and ``n_tokens`` for the length-adjusted ones.
+    order: ``tau`` (position in words), ``paragraph``, ``span_words`` (the length positions are
+    shares of), one column per measure, and ``n_tokens`` for the length-adjusted ones.
     """
-    positions = sentences["tau"].to_numpy(np.float64)
-    span_chars = int(sentences["span_chars"].iloc[0])
+    series = Series.of(
+        sentences["tau"].to_numpy(np.float64),
+        sentences["paragraph"].to_numpy(np.int64),
+        int(sentences["span_words"].iloc[0]),
+        params,
+    )
     result: dict[str, float] = {}
     for measure in measures_in(sentences.columns):
         values = sentences[measure].to_numpy(np.float64)
         if measure in LENGTH_ADJUSTED:
             values = length_residuals(values, sentences["n_tokens"].to_numpy(np.int64))
-        shape = shape_features(values, positions, span_chars, params, rng)
+        shape = shape_features(values, series, params, rng)
         for name, value in zip(
             feature_columns(measure),
             shape.as_tuple(),

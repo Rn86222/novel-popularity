@@ -37,12 +37,13 @@ from novel_popularity.measures import (
     first_sentences,
     first_with_full_context,
     paragraph_finished,
-    positions,
+    paragraph_of,
     sample_continuations,
     sample_seed,
     select_evenly,
     semantic_measures,
     sentence_token_ranges,
+    word_positions,
 )
 from novel_popularity.pipeline import StoredProse
 from novel_popularity.popularity.goodreads import MATCHED
@@ -163,9 +164,13 @@ def measure_book(
             )
     logger.info("%d: %d sentences, seconds by stage %s", stored.text_id, len(rows), timer.totals)
     table = pd.DataFrame(rows)
-    table["tau"] = positions([spans[i] for i in selected], spans[first][0], len(stored.text))
+    tau, span_words = word_positions(stored.text, [spans[i] for i in selected], spans[first][0])
+    table["tau"] = tau
+    table["span_words"] = span_words
+    table["paragraph"] = paragraph_of(
+        [spans[i][0] for i in selected], [start for start, _ in stored.paragraphs]
+    )
     table["text_chars"] = len(stored.text)
-    table["span_chars"] = len(stored.text) - spans[first][0]
     return table
 
 

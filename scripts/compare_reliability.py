@@ -40,7 +40,7 @@ def main() -> int:
         table = table.reset_index()
         table.insert(0, "run", run.name)
         table.insert(1, "books", len(first))
-        for key in ("chunk_chars", "window_chars", "n_windows", "smoothing_width"):
+        for key in ("volatility_chunk_words", "speed_chunk_words", "window_words"):
             table[key] = settings[key]
         tables.append(table)
     result = pd.concat(tables, ignore_index=True)
@@ -59,7 +59,7 @@ def main() -> int:
     )
     shown = result.assign(
         cell=cell,
-        setting=result["chunk_chars"].astype(str) + "/" + result["window_chars"].astype(str),
+        setting=result["run"],
     )
     print(
         shown.pivot_table(

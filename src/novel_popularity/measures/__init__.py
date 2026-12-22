@@ -2,9 +2,10 @@ from .forward import sample_continuations
 from .length import LENGTH_ADJUSTED, length_residuals
 from .selection import (
     first_with_full_context,
-    positions,
+    paragraph_of,
     select_evenly,
     sentence_token_ranges,
+    word_positions,
 )
 from .semantic import (
     SemanticMeasures,
@@ -27,7 +28,7 @@ __all__ = [
     "first_with_full_context",
     "length_residuals",
     "paragraph_finished",
-    "positions",
+    "paragraph_of",
     "sample_continuations",
     "sample_seed",
     "select_evenly",
@@ -37,4 +38,5 @@ __all__ = [
     "sentence_token_ranges",
     "similarity",
     "token_sentences",
+    "word_positions",
 ]

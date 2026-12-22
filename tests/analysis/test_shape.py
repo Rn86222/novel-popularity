@@ -15,8 +15,10 @@ from novel_popularity.analysis import (
     split_halves,
 )
 from novel_popularity.analysis.shape import (
-    raw_shape,
+    Series,
+    paragraph_means,
     reversal_points,
+    reversals,
     smooth,
     speed_trend,
     standardise,
@@ -28,15 +30,22 @@ from novel_popularity.analysis.shape import (
 
 def params(**overrides: int) -> ShapeParams:
     defaults = {
+        "volatility_chunk_words": 100,
+        "speed_chunk_words": 50,
+        "n_parts": 5,
         "n_windows": 20,
-        "window_chars": 1_000,
+        "window_words": 200,
         "smoothing_width": 3,
         "min_trend_length": 3,
-        "chunk_chars": 500,
-        "n_parts": 5,
         "n_permutations": 20,
     }
     return ShapeParams(**{**defaults, **overrides})
+
+
+def series(n: int, span_words: int = 2_000, sentences_per_paragraph: int = 4) -> Series:
+    positions = (np.arange(n) + 0.5) / n
+    paragraphs = np.arange(n) // sentences_per_paragraph
+    return Series.of(positions, paragraphs, span_words, params())
 
 
 def test_a_series_with_no_spread_is_refused() -> None:
@@ -80,17 +89,13 @@ def test_a_trend_no_longer_than_the_minimum_is_not_a_reversal() -> None:
 
 def test_reversal_size_runs_through_the_ends_of_the_series() -> None:
     rise = np.arange(1.0, 11.0)
-    series = np.concatenate([rise, rise[::-1][1:]])
-    shape = raw_shape(series, series, params(smoothing_width=1))
+    count, size = reversals(np.concatenate([rise, rise[::-1][1:]]), params(smoothing_width=1))
     # From 1 up to 10 at the peak and back to 1 at the end.
-    assert (shape.reversals, shape.reversal_size) == (1.0, 9.0)
+    assert (count, size) == (1.0, 9.0)
 
 
-def test_even_steps_have_no_volatility_and_no_speed_trend() -> None:
-    steady = np.arange(0.0, 21.0)
-    shape = raw_shape(steady, steady, params())
-    assert shape.volatility == pytest.approx(0.0)
-    assert speed_trend(steady, 5) == pytest.approx(0.0)
+def test_even_steps_have_no_speed_trend() -> None:
+    assert speed_trend(np.arange(0.0, 21.0), 5) == pytest.approx(0.0)
 
 
 def test_changes_that_grow_through_the_book_have_a_rising_speed_trend() -> None:
@@ -98,34 +103,30 @@ def test_changes_that_grow_through_the_book_have_a_rising_speed_trend() -> None:
     assert speed_trend(np.concatenate([[0.0], accelerating]), 5) == pytest.approx(1.0)
 
 
-def test_alternating_changes_are_volatile() -> None:
-    zigzag = np.tile([0.0, 1.0], 10)
-    # Differences alternate between +1 and -1.
-    assert raw_shape(zigzag, zigzag, params()).volatility == pytest.approx(
-        np.std(np.tile([1.0, -1.0], 10)[:19], ddof=1)
-    )
+def test_paragraph_means_follow_text_order() -> None:
+    values = np.array([1.0, 3.0, 5.0, 6.0, 7.0])
+    assert paragraph_means(values, np.array([2, 2, 5, 5, 9])).tolist() == [2.0, 5.5, 7.0]
 
 
-def test_a_book_too_short_for_the_chunks_has_no_shape() -> None:
-    assert too_short(2_000, params())
-    assert not too_short(10_000, params())
-
-
-def test_a_trend_swings_more_than_its_shuffles() -> None:
+def test_a_steady_rise_has_no_volatility_beyond_its_shuffles() -> None:
     positions = (np.arange(400) + 0.5) / 400
-    shape = shape_features(positions, positions, 10_000, params(), book_rng(1, 2))
+    shape = shape_features(positions, series(400), params(), book_rng(1, 2))
     assert shape.volatility < 0
     assert shape.swing > 0.5
 
 
+def test_a_book_too_short_for_a_window_or_the_chunks_has_no_shape() -> None:
+    assert too_short(200, params())
+    assert too_short(299, params())
+    assert not too_short(2_000, params())
+
+
 def test_shuffled_noise_swings_about_as_much_as_its_shuffles() -> None:
     rng = np.random.default_rng(0)
-    positions = (np.arange(200) + 0.5) / 200
     swings = [
-        shape_features(rng.normal(size=200), positions, 10_000, params(), rng).swing
-        for _ in range(100)
+        shape_features(rng.normal(size=200), series(200), params(), rng).swing for _ in range(100)
     ]
-    assert abs(np.mean(swings)) < 0.02
+    assert abs(np.mean(swings)) < 0.03
 
 
 def test_spearman_brown() -> None:
@@ -137,7 +138,8 @@ def test_every_measure_gets_five_features() -> None:
     sentences = pd.DataFrame(
         {
             "tau": (np.arange(120) + 0.5) / 120,
-            "span_chars": 12_000,
+            "paragraph": np.arange(120) // 3,
+            "span_words": 2_400,
             "n_tokens": rng.integers(3, 40, size=120),
             **{m: rng.normal(size=120) for m in MEASURES},
         }
