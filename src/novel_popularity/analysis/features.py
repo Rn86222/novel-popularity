@@ -80,3 +80,33 @@ def reliability(first: pd.DataFrame, second: pd.DataFrame) -> pd.Series:
     return pd.Series(
         {c: spearman_brown(float(np.corrcoef(first[c], second[c])[0, 1])) for c in columns}
     )
+
+
+def split_halves(halves: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The two halves of a ``halves.parquet`` table, as features by book in one order."""
+    first = halves[halves["half"] == 1].set_index("text_id").sort_index().drop(columns="half")
+    second = halves[halves["half"] == 2].set_index("text_id").sort_index().drop(columns="half")
+    if not first.index.equals(second.index):
+        raise ValueError("the halves do not cover the same books")
+    return first, second
+
+
+def reliability_interval(
+    first: pd.DataFrame, second: pd.DataFrame, *, n_boot: int, level: float, seed: int
+) -> pd.DataFrame:
+    """Reliability of each column with a percentile interval from resampling books."""
+    rng = np.random.default_rng(seed)
+    draws = pd.DataFrame(
+        [
+            reliability(first.iloc[rows], second.iloc[rows])
+            for rows in (rng.integers(0, len(first), len(first)) for _ in range(n_boot))
+        ]
+    )
+    tail = (1 - level) / 2
+    return pd.DataFrame(
+        {
+            "reliability": reliability(first, second),
+            "lower": draws.quantile(tail),
+            "upper": draws.quantile(1 - tail),
+        }
+    )

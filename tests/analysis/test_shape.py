@@ -9,8 +9,10 @@ from novel_popularity.analysis import (
     ShapeParams,
     book_features,
     book_rng,
+    reliability_interval,
     shape_features,
     spearman_brown,
+    split_halves,
 )
 from novel_popularity.analysis.shape import (
     raw_shape,
@@ -143,3 +145,17 @@ def test_every_measure_gets_five_features() -> None:
     features = book_features(sentences, params(n_permutations=5), book_rng(5, 9))
     assert len(features) == 5 * len(MEASURES)
     assert all(np.isfinite(v) for v in features.values())
+
+
+def test_identical_halves_are_fully_reliable_within_their_interval() -> None:
+    rng = np.random.default_rng(1)
+    values = pd.DataFrame({"a_V": rng.normal(size=40), "a_R": rng.normal(size=40)})
+    table = reliability_interval(values, values, n_boot=50, level=0.8, seed=2)
+    assert table["reliability"].tolist() == pytest.approx([1.0, 1.0])
+    assert (table["lower"] <= table["reliability"] + 1e-12).all()
+
+
+def test_halves_must_cover_the_same_books() -> None:
+    halves = pd.DataFrame({"text_id": [1, 2, 1], "half": [1, 1, 2], "a_V": [0.1, 0.2, 0.3]})
+    with pytest.raises(ValueError, match="same books"):
+        split_halves(halves)

@@ -9,6 +9,8 @@ from .features import (
     level_and_spread,
     measures_in,
     reliability,
+    reliability_interval,
+    split_halves,
 )
 from .prediction import (
     CVParams,
@@ -43,8 +45,10 @@ __all__ = [
     "measures_in",
     "percentile_interval",
     "reliability",
+    "reliability_interval",
     "ridge_path",
     "shape_features",
     "spearman_brown",
+    "split_halves",
     "subset_r2",
 ]
