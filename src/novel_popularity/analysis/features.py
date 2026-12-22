@@ -30,17 +30,15 @@ def book_rng(seed: int, text_id: int, stream: int = 0) -> np.random.Generator:
 def book_features(
     sentences: pd.DataFrame, params: ShapeParams, rng: np.random.Generator
 ) -> dict[str, float]:
-    """Shape features of every measure, from one book's measured sentences in text order.
-
-    ``sentences`` has ``tau``, ``n_tokens`` and one column per measure.
+    """Shape features of every measure in ``sentences``, one book's measured sentences in text
+    order: ``tau``, one column per measure, and ``n_tokens`` for the length-adjusted ones.
     """
     positions = sentences["tau"].to_numpy(np.float64)
-    n_tokens = sentences["n_tokens"].to_numpy(np.int64)
     result: dict[str, float] = {}
     for measure in measures_in(sentences.columns):
         values = sentences[measure].to_numpy(np.float64)
         if measure in LENGTH_ADJUSTED:
-            values = length_residuals(values, n_tokens)
+            values = length_residuals(values, sentences["n_tokens"].to_numpy(np.int64))
         shape = shape_features(values, positions, params, rng)
         for name, value in zip(
             feature_columns(measure),
@@ -62,12 +60,15 @@ def level_and_spread(sentences: pd.DataFrame) -> dict[str, float]:
 
 
 def half_features(
-    sentences: pd.DataFrame, params: ShapeParams, seed: int, text_id: int
+    sentences: pd.DataFrame, params: ShapeParams, seed: int, text_id: int, *, stream: int = 0
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Features from every other measured sentence, starting with the first and the second."""
+    """Features from every other measured sentence, starting with the first and the second.
+
+    ``stream`` keeps tables of one book (token and semantic measures) on separate draws.
+    """
     return (
-        book_features(sentences.iloc[0::2], params, book_rng(seed, text_id, 1)),
-        book_features(sentences.iloc[1::2], params, book_rng(seed, text_id, 2)),
+        book_features(sentences.iloc[0::2], params, book_rng(seed, text_id, 3 * stream + 1)),
+        book_features(sentences.iloc[1::2], params, book_rng(seed, text_id, 3 * stream + 2)),
     )
 
 

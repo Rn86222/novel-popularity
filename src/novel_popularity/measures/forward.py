@@ -1,19 +1,14 @@
-"""One pass over each sentence's context for both its token measures and its sampled
-continuations (docs/research-plan.md)."""
+"""Continuations sampled from the language model after each sentence's context
+(docs/research-plan.md)."""
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Final, Protocol
 
 import numpy as np
 import numpy.typing as npt
 import torch
-
-from .selection import TokenRanges
-from .token import TokenMeasures, summarise, token_surprisal_and_entropy
 
 COMPACT_BELOW: Final = 0.75
 """Finished samples leave the batch once the unfinished fall to this share of it: each
@@ -33,18 +28,10 @@ class KVCache(Protocol):
     def layers(self) -> Sequence[object]: ...
 
 
-@dataclass(frozen=True)
-class SentenceResult:
-    token: TokenMeasures
-    continuations: list[list[int]]
-    """Token ids of each sampled continuation, up to where ``is_done`` stopped it."""
-
-
-def measure_and_sample(
+def sample_continuations(
     model: CausalLM,
     token_ids: npt.NDArray[np.int32],
-    ranges: TokenRanges,
-    sentences: Sequence[int],
+    starts: Sequence[int],
     *,
     context_tokens: int,
     n_samples: int,
@@ -53,26 +40,22 @@ def measure_and_sample(
     generators: Sequence[torch.Generator],
     is_done: Callable[[list[int]], bool],
     device: torch.device,
-) -> list[SentenceResult]:
-    """Token measures of ``sentences`` and ``n_samples`` continuations of each one's context.
+) -> list[list[list[int]]]:
+    """``n_samples`` continuations of the ``context_tokens`` tokens before each of ``starts``.
 
-    Each context is read once into ``new_cache()`` and the cache copied: one copy reads on
-    through the sentence, the other is repeated for the samples. Samples are drawn at
-    temperature 1, sample ``s * n_samples + k`` from ``generators[s * n_samples + k]``, and a
-    sample stops when ``is_done`` says so or at ``max_new_tokens``. With ``n_samples`` 0 only
-    the token measures are computed. ``new_cache()`` must hold
-    the context plus the longer of the sentence and ``max_new_tokens``.
+    Each context is read once into ``new_cache()``, which is then repeated for the samples.
+    Samples are drawn at temperature 1, sample ``s * n_samples + k`` from
+    ``generators[s * n_samples + k]``, and a sample stops when ``is_done`` says so or at
+    ``max_new_tokens``. ``new_cache()`` must hold the context plus ``max_new_tokens``.
     """
-    if len(generators) != len(sentences) * n_samples:
+    if n_samples < 1:
+        raise ValueError("n_samples must be at least 1")
+    if len(generators) != len(starts) * n_samples:
         raise ValueError("one generator per sample")
+    if min(starts) < context_tokens:
+        raise ValueError(f"every start needs {context_tokens} tokens before it")
     ids = torch.from_numpy(token_ids.astype(np.int64))
-    for i in sentences:
-        if ranges[i, 0] < context_tokens:
-            raise ValueError(f"sentence {i} has fewer than {context_tokens} tokens before it")
-        if ranges[i, 1] == ranges[i, 0]:
-            raise ValueError(f"sentence {i} owns no tokens")
-    contexts = torch.stack([ids[ranges[i, 0] - context_tokens : ranges[i, 0]] for i in sentences])
-    targets = [ids[ranges[i, 0] : ranges[i, 1]] for i in sentences]
+    contexts = torch.stack([ids[start - context_tokens : start] for start in starts])
 
     cache = new_cache()
     with torch.inference_mode():
@@ -80,49 +63,10 @@ def measure_and_sample(
             input_ids=contexts.to(device), past_key_values=cache, use_cache=True, logits_to_keep=1
         )
     first: torch.Tensor = read.logits[:, -1]  # type: ignore[attr-defined]  # HF ModelOutput
-
-    if n_samples == 0:
-        token = _token_measures(model, cache, first, targets, context_tokens, device)
-        return [SentenceResult(token=t, continuations=[]) for t in token]
-    token = _token_measures(model, copy.deepcopy(cache), first, targets, context_tokens, device)
     _repeat_rows(cache, n_samples)
     probs = torch.softmax(first.float(), dim=-1).repeat_interleave(n_samples, dim=0)
     drawn = _sample(model, cache, probs, max_new_tokens, generators, is_done)
-    return [
-        SentenceResult(token=t, continuations=drawn[s * n_samples : (s + 1) * n_samples])
-        for s, t in enumerate(token)
-    ]
-
-
-def _token_measures(
-    model: CausalLM,
-    cache: KVCache,
-    first: torch.Tensor,
-    targets: list[torch.Tensor],
-    context_tokens: int,
-    device: torch.device,
-) -> list[TokenMeasures]:
-    """Read each sentence after its context; ``first`` predicts each sentence's first token."""
-    width = max(len(target) for target in targets)
-    padded = torch.zeros((len(targets), width), dtype=torch.int64)
-    mask = torch.ones((len(targets), context_tokens + width), dtype=torch.int64)
-    for row, target in enumerate(targets):
-        padded[row, : len(target)] = target
-        mask[row, context_tokens + len(target) :] = 0
-    with torch.inference_mode():
-        output = model(
-            input_ids=padded.to(device),
-            attention_mask=mask.to(device),
-            past_key_values=cache,
-            use_cache=True,
-        )
-    logits: torch.Tensor = output.logits  # type: ignore[attr-defined]
-    results = []
-    for row, target in enumerate(targets):
-        predicting = torch.cat([first[row : row + 1], logits[row, : len(target) - 1]])
-        surprisal, entropy = token_surprisal_and_entropy(predicting, target.to(device))
-        results.append(summarise(surprisal, entropy))
-    return results
+    return [drawn[s * n_samples : (s + 1) * n_samples] for s in range(len(starts))]
 
 
 def _sample(

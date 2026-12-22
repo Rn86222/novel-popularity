@@ -6,23 +6,22 @@ from itertools import pairwise
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
 from novel_popularity.corpus.prose import Span
 from novel_popularity.measures import (
-    SentenceResult,
     first_sentences,
     first_with_full_context,
     length_residuals,
-    measure_and_sample,
     paragraph_finished,
     positions,
+    sample_continuations,
     select_evenly,
     semantic_measures,
     sentence_token_ranges,
-    summarise,
-    token_surprisal_and_entropy,
+    token_sentences,
 )
 
 
@@ -48,18 +47,6 @@ def test_a_sentence_owns_the_tokens_that_end_in_it() -> None:
 def test_position_runs_from_the_first_measured_sentence_to_the_end() -> None:
     spans = [(0, 10), (10, 20), (20, 30)]
     assert positions(spans, np.array([1, 2]), 1, 30).tolist() == [0.25, 0.75]
-
-
-def test_token_summaries() -> None:
-    result = summarise(np.array([1.0, 2.0, 3.0]), np.array([4.0, 4.0, 4.0]))
-    assert (result.s_tok, result.h_tok, result.n_tokens) == (2.0, 4.0, 3)
-    assert result.u == pytest.approx(2 / 3)
-
-
-def test_uniform_prediction_has_surprisal_and_entropy_log_v() -> None:
-    surprisal, entropy = token_surprisal_and_entropy(torch.zeros(2, 8), torch.tensor([1, 5]))
-    assert surprisal == pytest.approx([math.log(8)] * 2)
-    assert entropy == pytest.approx([math.log(8)] * 2)
 
 
 class _Layer:
@@ -119,12 +106,11 @@ def _run(
     *,
     seed: int = 0,
     is_done: Callable[[list[int]], bool] = lambda row: False,
-) -> list[SentenceResult]:
-    return measure_and_sample(
+) -> list[list[list[int]]]:
+    return sample_continuations(
         model,
         TOKEN_IDS,
-        RANGES,
-        sentences,
+        [int(RANGES[i, 0]) for i in sentences],
         context_tokens=4,
         n_samples=3,
         max_new_tokens=5,
@@ -137,22 +123,16 @@ def _run(
     )
 
 
-def test_token_measures_line_up_context_and_targets_across_a_padded_batch() -> None:
-    results = _run(_NextIdModel(32), [1, 2, 3])
-    assert [r.token.n_tokens for r in results] == [3, 8, 5]
-    assert all(r.token.s_tok < 1e-6 for r in results)
-
-
 def test_samples_continue_from_the_end_of_the_context() -> None:
     results = _run(_NextIdModel(32), [1, 2])
     # The contexts end with ids 3 and 6.
-    assert results[0].continuations == [[4, 5, 6, 7, 8]] * 3
-    assert results[1].continuations == [[7, 8, 9, 10, 11]] * 3
+    assert results[0] == [[4, 5, 6, 7, 8]] * 3
+    assert results[1] == [[7, 8, 9, 10, 11]] * 3
 
 
 def test_a_sample_stops_when_it_is_done() -> None:
     results = _run(_NextIdModel(32), [1, 2], is_done=lambda row: len(row) >= 2)
-    assert all(len(row) == 2 for r in results for row in r.continuations)
+    assert all(len(row) == 2 for r in results for row in r)
 
 
 def test_samples_depend_on_their_own_seed_and_not_on_the_batch() -> None:
@@ -162,9 +142,9 @@ def test_samples_depend_on_their_own_seed_and_not_on_the_batch() -> None:
 
     together = _run(_NextIdModel(50, uniform=True), [1, 2], seed=7, is_done=done)
     alone = _run(_NextIdModel(50, uniform=True), [2], seed=7, is_done=done)
-    assert together[1].continuations == alone[0].continuations
-    assert together[0].continuations != together[1].continuations
-    lengths = {len(row) for r in together for row in r.continuations}
+    assert together[1] == alone[0]
+    assert together[0] != together[1]
+    lengths = {len(row) for r in together for row in r}
     assert len(lengths) > 1
 
 
@@ -209,20 +189,22 @@ def test_length_residuals_remove_an_exact_log_length_trend() -> None:
     assert length_residuals(values, n_tokens).mean() == pytest.approx(0.0)
 
 
-def test_token_measures_alone_match_those_taken_with_samples() -> None:
-    alone = measure_and_sample(
-        _NextIdModel(32),
-        TOKEN_IDS,
-        RANGES,
-        [1, 2],
-        context_tokens=4,
-        n_samples=0,
-        max_new_tokens=5,
-        new_cache=_Cache,
-        generators=[],
-        is_done=lambda row: False,
-        device=torch.device("cpu"),
+def test_token_sentences_start_at_the_first_with_full_context() -> None:
+    units = pd.DataFrame(
+        {
+            "level": ["sentence"] * 4 + ["paragraph"],
+            "unit": [0, 1, 2, 3, 0],
+            "start": [0, 10, 20, 30, 0],
+            "end": [10, 20, 30, 40, 40],
+            "first_token": [0, 3, 6, 9, 0],
+            "n_tokens": [3, 3, 3, 3, 12],
+            "n_scored": [2, 3, 3, 3, 11],
+            "surprisal_per_token": [1.0, 2.0, 3.0, 4.0, 2.5],
+            "entropy_per_token": [1.5, 2.5, 3.5, 4.5, 3.0],
+            "surprisal_var": [0.1, 0.2, 0.3, 0.4, 1.0],
+        }
     )
-    with_samples = _run(_NextIdModel(32), [1, 2])
-    assert [r.token for r in alone] == [r.token for r in with_samples]
-    assert all(r.continuations == [] for r in alone)
+    table = token_sentences(units, context_tokens=5, text_length=40)
+    assert table["sentence"].tolist() == [2, 3]
+    assert table["tau"].tolist() == [0.25, 0.75]
+    assert table[["s_tok", "h_tok", "u"]].iloc[0].tolist() == [3.0, 3.5, 0.3]

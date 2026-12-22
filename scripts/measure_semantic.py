@@ -1,9 +1,10 @@
-"""Measure the selected sentences of every matched book (docs/research-plan.md).
+"""S_sem and H_sem of the selected sentences of every matched book (docs/research-plan.md).
 
-Writes one table per book to outputs/sentence_measures/<run>/<text_id>.parquet; a book
-already written is skipped, so an interrupted run resumes where it stopped.
+The token quantities come from scripts/compute_surprisal.py --entropy instead. Writes one
+table per book to outputs/semantic_measures/<run>/<text_id>.parquet; a book already written
+is skipped, so an interrupted run resumes where it stopped.
 
-rye run python scripts/measure_sentences.py --matches <matches.parquet> \
+rye run python scripts/measure_semantic.py --matches <matches.parquet> \
     --prose-run <slug> [<slug> ...] --min-words <n> --max-words <n> --model <HF id> \
     --dtype <dtype> --context-tokens <L> --n-sentences <m> \
     --n-continuations <K> --max-new-tokens <T_max> --embedder <HF id> --batch-size <n> \
@@ -33,12 +34,11 @@ from novel_popularity.config import ensure_dir, output_dir, resolve_run, today
 from novel_popularity.corpus import SaTSegmenter
 from novel_popularity.measures import (
     SentenceEmbedder,
-    TokenMeasures,
     first_sentences,
     first_with_full_context,
-    measure_and_sample,
     paragraph_finished,
     positions,
+    sample_continuations,
     sample_seed,
     select_evenly,
     semantic_measures,
@@ -81,18 +81,6 @@ def one_preprocessing(runs: list[Path]) -> str:
     return str(labels.pop())
 
 
-def token_row(sentence: int, span: tuple[int, int], token: TokenMeasures) -> dict[str, object]:
-    return {
-        "sentence": int(sentence),
-        "start": span[0],
-        "end": span[1],
-        "n_tokens": token.n_tokens,
-        "s_tok": token.s_tok,
-        "h_tok": token.h_tok,
-        "u": token.u,
-    }
-
-
 def decode(lm: LoadedLM, row: list[int]) -> str:
     """The text of a sampled continuation, up to the end-of-text token if it drew one."""
     eos = lm.tokenizer.eos_token_id
@@ -109,8 +97,8 @@ def is_done(lm: LoadedLM, row: list[int]) -> bool:
 def measure_book(
     stored: StoredProse,
     lm: LoadedLM,
-    segmenter: SaTSegmenter | None,
-    embedder: SentenceEmbedder | None,
+    segmenter: SaTSegmenter,
+    embedder: SentenceEmbedder,
     args: argparse.Namespace,
     device: torch.device,
 ) -> pd.DataFrame | None:
@@ -123,19 +111,10 @@ def measure_book(
     if first >= len(spans):
         logger.warning("%d has no sentence after %d tokens", stored.text_id, args.context_tokens)
         return None
-    max_positions = int(lm.model.config.max_position_embeddings)
-    room = max_positions - args.context_tokens
-    lengths = ranges[:, 1] - ranges[:, 0]
     chosen = select_evenly(first, len(spans), args.n_sentences)
-    too_long = [int(i) for i in chosen if lengths[i] > room]
-    if too_long:
-        logger.warning(
-            "%d: %d sentences longer than the %d tokens left after the context are not measured",
-            stored.text_id,
-            len(too_long),
-            room,
-        )
-    selected = [int(i) for i in chosen if 0 < lengths[i] <= room]
+    selected = [int(i) for i in chosen if ranges[i, 1] > ranges[i, 0]]
+    max_positions = int(lm.model.config.max_position_embeddings)
+    k = args.n_continuations
     rows: list[dict[str, object]] = []
     timer = StageTimer()
     for batch_start in tqdm(
@@ -145,47 +124,38 @@ def measure_book(
         leave=False,
     ):
         batch = selected[batch_start : batch_start + args.batch_size]
-        results = measure_and_sample(
+        drawn = sample_continuations(
             lm.model,
             token_ids,
-            ranges,
-            batch,
+            [int(ranges[i, 0]) for i in batch],
             context_tokens=args.context_tokens,
-            n_samples=args.n_continuations,
+            n_samples=k,
             max_new_tokens=args.max_new_tokens,
             new_cache=lambda: StaticCache(config=lm.model.config, max_cache_len=max_positions),
             generators=[
                 torch.Generator(device=device).manual_seed(
-                    sample_seed(args.seed, stored.text_id, int(i), k)
+                    sample_seed(args.seed, stored.text_id, i, sample)
                 )
                 for i in batch
-                for k in range(args.n_continuations)
+                for sample in range(k)
             ],
             is_done=lambda row: is_done(lm, row),
             device=device,
         )
         timer.lap("lm")
-        k = args.n_continuations
-        if segmenter is None or embedder is None:
-            rows.extend(
-                token_row(i, spans[i], result.token)
-                for i, result in zip(batch, results, strict=True)
-            )
-            continue
-        cut = first_sentences(
-            [decode(lm, row) for result in results for row in result.continuations], segmenter
-        )
+        cut = first_sentences([decode(lm, row) for rows_of in drawn for row in rows_of], segmenter)
         timer.lap("sat")
         sentences = [stored.text[spans[i][0] : spans[i][1]] for i in batch]
         embedded = embedder([*sentences, *cut])
         timer.lap("embed")
-        for n, (i, result) in enumerate(zip(batch, results, strict=True)):
-            start, end = spans[i]
+        for n, i in enumerate(batch):
             samples = embedded[len(batch) + n * k : len(batch) + (n + 1) * k]
             semantic = semantic_measures(embedded[n : n + 1], samples)
             rows.append(
                 {
-                    **token_row(i, (start, end), result.token),
+                    "sentence": i,
+                    "start": spans[i][0],
+                    "end": spans[i][1],
                     "s_sem": semantic.s_sem,
                     "h_sem": semantic.h_sem,
                     "continuations": cut[n * k : (n + 1) * k],
@@ -214,11 +184,9 @@ def main() -> int:
     parser.add_argument("--dtype", choices=["bfloat16", "float16", "float32"], required=True)
     parser.add_argument("--context-tokens", type=int, required=True, help="L")
     parser.add_argument("--n-sentences", type=int, required=True, help="m")
-    parser.add_argument(
-        "--n-continuations", type=int, required=True, help="K; 0 measures only S_tok, H_tok, U"
-    )
-    parser.add_argument("--max-new-tokens", type=int, default=None, help="T_max")
-    parser.add_argument("--embedder", default=None, help="e, a Sentence Transformers model")
+    parser.add_argument("--n-continuations", type=int, required=True, help="K")
+    parser.add_argument("--max-new-tokens", type=int, required=True, help="T_max")
+    parser.add_argument("--embedder", required=True, help="e, a Sentence Transformers model")
     parser.add_argument("--embedder-revision", default="main")
     parser.add_argument(
         "--batch-size", type=int, required=True, help="sentences read and sampled together"
@@ -233,11 +201,8 @@ def main() -> int:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    sampling = args.n_continuations > 0
-    if args.n_continuations == 1:
-        parser.error("--n-continuations must be 0, or at least 2 for the semantic entropy")
-    if sampling and (args.embedder is None or args.max_new_tokens is None):
-        parser.error("sampling continuations needs --embedder and --max-new-tokens")
+    if args.n_continuations < 2:
+        parser.error("--n-continuations must be at least 2 for the semantic entropy")
     prose = [output_dir() / "prose" / run for run in args.prose_run]
     preprocessing = one_preprocessing(prose)
     device = torch.device(args.device)
@@ -245,21 +210,17 @@ def main() -> int:
         args.model, revision=args.revision, device=args.device, dtype=getattr(torch, args.dtype)
     )
     max_positions = int(lm.model.config.max_position_embeddings)
-    if sampling and args.context_tokens + args.max_new_tokens > max_positions:
+    if args.context_tokens + args.max_new_tokens > max_positions:
         parser.error(
             f"--context-tokens plus --max-new-tokens exceeds the model's {max_positions} positions"
         )
-    embedder = (
-        SentenceEmbedder(
-            args.embedder,
-            revision=resolve_revision(args.embedder, args.embedder_revision),
-            device=args.device,
-            batch_size=args.n_continuations + 1,
-        )
-        if sampling
-        else None
+    embedder = SentenceEmbedder(
+        args.embedder,
+        revision=resolve_revision(args.embedder, args.embedder_revision),
+        device=args.device,
+        batch_size=args.n_continuations + 1,
     )
-    segmenter = SaTSegmenter(device=args.device) if sampling else None
+    segmenter = SaTSegmenter(device=args.device)
 
     settings: dict[str, object] = {
         "matches": str(args.matches),
@@ -274,18 +235,15 @@ def main() -> int:
         "context_tokens": args.context_tokens,
         "n_sentences": args.n_sentences,
         "n_continuations": args.n_continuations,
+        "max_new_tokens": args.max_new_tokens,
+        "sampling": "ancestral, temperature 1",
+        "sample_seeds": "one generator per sample, from (seed, text_id, sentence, sample)",
+        **embedder.settings,
+        "segmentation": segmenter.settings,
         "seed": args.seed,
     }
-    if embedder is not None and segmenter is not None:
-        settings |= {
-            "max_new_tokens": args.max_new_tokens,
-            "sampling": "ancestral, temperature 1",
-            "sample_seeds": "one generator per sample, from (seed, text_id, sentence, sample)",
-            **embedder.settings,
-            "segmentation": segmenter.settings,
-        }
     run = resolve_run(
-        "sentence_measures",
+        "semantic_measures",
         settings,
         (
             args.model.split("/")[-1],
