@@ -89,14 +89,17 @@ def out_of_fold_r2(
     folds: IntArray,
     params: CVParams,
     rng: np.random.Generator,
-) -> float:
-    """R^2 of predictions for each fold from a model fitted on the others."""
+) -> tuple[float, dict[int, float]]:
+    """R^2 of predictions for each fold from a model fitted on the others, and the penalty
+    chosen for each fold."""
+    chosen: dict[int, float] = {}
     predictions = np.empty_like(y)
     for fold in np.unique(folds):
         test = folds == fold
         alpha = choose_alpha(x[~test], y[~test], groups[~test], params, rng)
+        chosen[int(fold)] = alpha
         predictions[test] = ridge_path(x[~test], y[~test], x[test], [alpha])[0]
-    return float(1 - ((y - predictions) ** 2).sum() / ((y - y.mean()) ** 2).sum())
+    return float(1 - ((y - predictions) ** 2).sum() / ((y - y.mean()) ** 2).sum()), chosen
 
 
 Subset = frozenset[str]
@@ -121,19 +124,28 @@ def subset_r2(
     groups: IntArray,
     params: CVParams,
     seed: int,
+    chosen_alphas: list[dict[str, object]] | None = None,
 ) -> dict[Subset, float]:
-    """Mean R^2 over repeats for each subset; every subset sees the same splits."""
+    """Mean R^2 over repeats for each subset; every subset sees the same splits. The penalty
+    chosen in each fold is appended to ``chosen_alphas`` when it is given."""
     subsets = needed_subsets(list(features))
     totals = dict.fromkeys(subsets, 0.0)
     repeat_seeds = np.random.SeedSequence(seed).spawn(params.n_repeats)
-    for repeat_seed in repeat_seeds:
+    for repeat, repeat_seed in enumerate(repeat_seeds):
         folds_seed, inner_seed = repeat_seed.spawn(2)
         folds = grouped_folds(groups, params.n_folds, np.random.default_rng(folds_seed))
         for subset in subsets:
             x = np.column_stack([covariates, *(features[m] for m in sorted(subset))])
-            totals[subset] += out_of_fold_r2(
+            r2, chosen = out_of_fold_r2(
                 x, y, groups, folds, params, np.random.default_rng(inner_seed)
             )
+            totals[subset] += r2
+            if chosen_alphas is not None:
+                name = "+".join(sorted(subset)) or "covariates"
+                chosen_alphas += [
+                    {"features": name, "repeat": repeat, "fold": fold, "alpha": alpha}
+                    for fold, alpha in chosen.items()
+                ]
     return {subset: total / params.n_repeats for subset, total in totals.items()}
 
 
@@ -158,8 +170,10 @@ def estimate(
     groups: IntArray,
     params: CVParams,
     seed: int,
+    chosen_alphas: list[dict[str, object]] | None = None,
 ) -> dict[str, float]:
-    return contributions(subset_r2(covariates, features, y, groups, params, seed), list(features))
+    r2 = subset_r2(covariates, features, y, groups, params, seed, chosen_alphas)
+    return contributions(r2, list(features))
 
 
 def author_bootstrap(

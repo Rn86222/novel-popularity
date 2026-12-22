@@ -1,8 +1,8 @@
 """Single, unique and shared contributions of each measure to predicting one popularity
 outcome, with author-bootstrap intervals and feature reliabilities (docs/research-plan.md).
 
-Writes estimate.json, bootstrap.parquet, intervals.csv, reliability.csv and
-feature_correlations.csv to outputs/estimates/<run>.
+Writes estimate.json, chosen_alphas.csv, bootstrap.parquet, intervals.csv, reliability.csv
+and feature_correlations.csv to outputs/estimates/<run>.
 
 rye run python scripts/estimate_contributions.py --features outputs/features/<run> \
     --outcome ratings_count|average_rating [--min-ratings <n_min>] --folds <G> --repeats <C> \
@@ -110,7 +110,9 @@ def main() -> int:
     estimate_seed, bootstrap_seed = (
         int(child.generate_state(1)[0]) for child in np.random.SeedSequence(args.seed).spawn(2)
     )
-    point = estimate(covariates, features, target, groups, params, estimate_seed)
+    chosen_alphas: list[dict[str, object]] = []
+    point = estimate(covariates, features, target, groups, params, estimate_seed, chosen_alphas)
+    pd.DataFrame(chosen_alphas).to_csv(destination / "chosen_alphas.csv", index=False)
     (destination / "estimate.json").write_text(json.dumps(point, indent=1), encoding="utf-8")
 
     # Saved in chunks, so an interrupted run keeps the resamples it finished.

@@ -54,6 +54,17 @@ def test_only_the_measure_that_drives_the_outcome_improves_prediction() -> None:
     assert estimate(*_data(0), PARAMS, seed=1) == result
 
 
+def test_the_penalty_chosen_in_every_fold_is_recorded_without_changing_the_estimate() -> None:
+    chosen: list[dict[str, object]] = []
+    result = estimate(*_data(0), PARAMS, seed=1, chosen_alphas=chosen)
+    assert result == estimate(*_data(0), PARAMS, seed=1)
+    table = pd.DataFrame(chosen)
+    assert set(table["features"]) == {"covariates", "a", "b", "a+b"}
+    assert not table.duplicated(["features", "repeat", "fold"]).any()
+    assert len(table) == 4 * PARAMS.n_repeats * PARAMS.n_folds
+    assert table["alpha"].isin(PARAMS.alphas).all()
+
+
 def test_the_bootstrap_interval_covers_the_driving_effect_and_excludes_zero() -> None:
     draws = author_bootstrap(*_data(0), PARAMS, n_boot=20, seed=2)
     assert len(draws) == 20
