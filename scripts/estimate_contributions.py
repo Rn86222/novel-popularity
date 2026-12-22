@@ -14,7 +14,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 from pathlib import Path
+
+# The ridge fits are small: multithreaded BLAS on a busy machine made one estimate over a
+# hundred times slower than a single thread (3.0 s against 0.026 s on 60 books).
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import numpy as np
 import numpy.typing as npt
