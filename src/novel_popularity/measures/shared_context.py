@@ -89,16 +89,9 @@ def sample_sharing_context(
         raise ValueError("the model has layers other than full attention")
     ids = torch.from_numpy(token_ids.astype(np.int64))
     contexts = torch.stack([ids[start - context_tokens : start] for start in starts]).to(device)
-    # Drawn beforehand, so a sample does not depend on when the others finish.
-    uniforms = torch.stack(
-        [
-            torch.rand(
-                max_new_tokens, dtype=torch.float64, generator=torch.Generator().manual_seed(seed)
-            )
-            for seed in seeds
-        ]
-    ).to(device)
-    uniforms = uniforms.view(len(starts), n_samples, max_new_tokens)
+    uniforms = uniform_draws(seeds, max_new_tokens, device).view(
+        len(starts), n_samples, max_new_tokens
+    )
 
     layers = [
         _FilledLayer(context_tokens + n_samples * (max_new_tokens - 1))
@@ -117,7 +110,9 @@ def sample_sharing_context(
         ).logits.expand(-1, n_samples, -1)
         for step in range(max_new_tokens):
             rows = torch.as_tensor(sentences, device=device)[:, None]
-            picks = _pick(logits, uniforms[rows, torch.as_tensor(samples, device=device), step])
+            picks = pick_tokens(
+                logits, uniforms[rows, torch.as_tensor(samples, device=device), step]
+            )
             for row, tokens in enumerate(picks.tolist()):
                 for query, token in enumerate(tokens):
                     s, k = sentences[row], samples[row, query]
@@ -155,7 +150,17 @@ def sample_sharing_context(
     return drawn
 
 
-def _pick(logits: torch.Tensor, uniforms: torch.Tensor) -> torch.Tensor:
+def uniform_draws(seeds: Sequence[int], n_steps: int, device: torch.device) -> torch.Tensor:
+    """``(len(seeds), n_steps)``, drawn before sampling so that a sample does not depend on when
+    the others finish."""
+    rows = [
+        torch.rand(n_steps, dtype=torch.float64, generator=torch.Generator().manual_seed(seed))
+        for seed in seeds
+    ]
+    return torch.stack(rows).to(device)
+
+
+def pick_tokens(logits: torch.Tensor, uniforms: torch.Tensor) -> torch.Tensor:
     """The token at which each cumulative distribution passes its uniform draw. Accumulated in
     float64: float32 would lose the rare tokens at the end of the vocabulary."""
     cumulative = torch.softmax(logits.double(), dim=-1).cumsum(dim=-1)

@@ -20,6 +20,7 @@ from .semantic import (
 )
 from .shared_context import can_share_context, sample_sharing_context
 from .token_sentences import token_sentences
+from .window_context import sample_in_windows, window_of
 
 __all__ = [
     "LENGTH_ADJUSTED",
@@ -32,6 +33,7 @@ __all__ = [
     "paragraph_finished",
     "paragraph_of",
     "sample_continuations",
+    "sample_in_windows",
     "sample_seed",
     "sample_sharing_context",
     "select_evenly",
@@ -41,5 +43,6 @@ __all__ = [
     "sentence_token_ranges",
     "similarity",
     "token_sentences",
+    "window_of",
     "word_positions",
 ]

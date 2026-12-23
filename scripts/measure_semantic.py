@@ -41,11 +41,14 @@ from novel_popularity.measures import (
     paragraph_finished,
     paragraph_of,
     sample_continuations,
+    sample_in_windows,
     sample_seed,
     sample_sharing_context,
     select_evenly,
     semantic_measures,
     sentence_token_ranges,
+    similarity,
+    window_of,
     word_positions,
 )
 from novel_popularity.pipeline import StoredProse
@@ -119,6 +122,19 @@ def sample_batch(
     def done(row: list[int]) -> bool:
         return is_done(lm, ending, row)
 
+    if args.window_tokens is not None:
+        return sample_in_windows(
+            lm.model,
+            token_ids,
+            starts,
+            context_tokens=args.context_tokens,
+            window_tokens=args.window_tokens,
+            n_samples=args.n_continuations,
+            max_new_tokens=args.max_new_tokens,
+            seeds=seeds,
+            is_done=done,
+            device=device,
+        )
     if can_share_context(lm.model):
         return sample_sharing_context(
             lm.model,
@@ -146,6 +162,21 @@ def sample_batch(
     )
 
 
+def batches(selected: list[int], starts: list[int], args: argparse.Namespace) -> list[list[int]]:
+    """The sentences sampled together: ``--batch-size`` of them, or those of as many windows."""
+    if args.window_tokens is None:
+        return [
+            selected[at : at + args.batch_size] for at in range(0, len(selected), args.batch_size)
+        ]
+    windows = window_of(starts, args.context_tokens, args.window_tokens)
+    present = np.unique(windows)
+    of_batch = np.searchsorted(present, windows) // args.batch_size
+    return [
+        [i for i, b in zip(selected, of_batch, strict=True) if b == batch]
+        for batch in range(int(of_batch[-1]) + 1)
+    ]
+
+
 def measure_book(
     stored: StoredProse,
     lm: LoadedLM,
@@ -164,18 +195,18 @@ def measure_book(
     if first >= len(spans):
         logger.warning("%d has no sentence after %d tokens", stored.text_id, args.context_tokens)
         return None
-    chosen = select_evenly(first, len(spans), args.n_sentences)
+    n_sentences = len(spans) if args.n_sentences is None else args.n_sentences
+    chosen = select_evenly(first, len(spans), n_sentences)
     selected = [int(i) for i in chosen if ranges[i, 1] > ranges[i, 0]]
     k = args.n_continuations
     rows: list[dict[str, object]] = []
     timer = StageTimer()
-    for batch_start in tqdm(
-        range(0, len(selected), args.batch_size),
+    for batch in tqdm(
+        batches(selected, [int(ranges[i, 0]) for i in selected], args),
         desc=f"{stored.text_id}",
         unit="batch",
         leave=False,
     ):
-        batch = selected[batch_start : batch_start + args.batch_size]
         drawn = sample_batch(
             lm,
             ending,
@@ -202,6 +233,11 @@ def measure_book(
                     "s_sem": semantic.s_sem,
                     "h_sem": semantic.h_sem,
                     "continuations": cut[n * k : (n + 1) * k],
+                    # Kept so that fewer continuations can be tried without embedding again.
+                    "z_sentence": similarity(embedded[n : n + 1], samples)[0].astype(np.float32),
+                    "z_samples": similarity(samples, samples)[np.triu_indices(k, 1)].astype(
+                        np.float32
+                    ),
                 }
             )
     logger.info("%d: %d sentences, seconds by stage %s", stored.text_id, len(rows), timer.totals)
@@ -231,19 +267,30 @@ def main() -> int:
     parser.add_argument("--revision", default="main", help="resolved to a commit and recorded")
     parser.add_argument("--dtype", choices=["bfloat16", "float16", "float32"], required=True)
     parser.add_argument("--context-tokens", type=int, required=True, help="L")
-    parser.add_argument("--n-sentences", type=int, required=True, help="m")
+    parser.add_argument("--n-sentences", type=int, default=None, help="m; every one if left out")
     parser.add_argument("--n-continuations", type=int, required=True, help="K")
     parser.add_argument("--max-new-tokens", type=int, required=True, help="T_max")
     parser.add_argument("--embedder", required=True, help="e, a Sentence Transformers model")
     parser.add_argument("--embedder-revision", default="main")
     parser.add_argument(
-        "--batch-size", type=int, required=True, help="sentences read and sampled together"
+        "--batch-size", type=int, required=True, help="sentences (or windows) sampled together"
+    )
+    parser.add_argument(
+        "--window-tokens",
+        type=int,
+        default=None,
+        help="W: read each window once for all its sentences, with contexts of L to W tokens",
     )
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--limit", type=int, default=None, help="measure only the first n books")
     parser.add_argument(
         "--text-ids", type=int, nargs="+", default=None, help="measure only these books"
+    )
+    parser.add_argument(
+        "--random-order",
+        action="store_true",
+        help="order the books by --seed, so that an unfinished run is a random sample",
     )
     parser.add_argument(
         "--reverse",
@@ -263,9 +310,10 @@ def main() -> int:
         args.model, revision=args.revision, device=args.device, dtype=getattr(torch, args.dtype)
     )
     max_positions = int(lm.model.config.max_position_embeddings)
-    if args.context_tokens + args.max_new_tokens > max_positions:
+    longest = args.window_tokens or args.context_tokens
+    if longest + args.max_new_tokens > max_positions:
         parser.error(
-            f"--context-tokens plus --max-new-tokens exceeds the model's {max_positions} positions"
+            f"the context plus --max-new-tokens exceeds the model's {max_positions} positions"
         )
     embedder = SentenceEmbedder(
         args.embedder,
@@ -296,12 +344,15 @@ def main() -> int:
         "segmentation": segmenter.settings,
         "seed": args.seed,
     }
+    if args.window_tokens is not None:
+        settings["window_tokens"] = args.window_tokens
+    selection = "all" if args.n_sentences is None else f"m{args.n_sentences}"
     run = resolve_run(
         "semantic_measures",
         settings,
         (
             args.model.split("/")[-1],
-            f"L{args.context_tokens}-m{args.n_sentences}-K{args.n_continuations}",
+            f"L{args.context_tokens}-{selection}-K{args.n_continuations}",
         ),
         date=args.date,
     ).save()
@@ -317,6 +368,10 @@ def main() -> int:
     ending = ending_tokens(lm)
     pending = [t for t in books if not (destination / f"{t}.parquet").exists()]
     logger.info("%d of %d books to measure into %s", len(pending), len(books), destination)
+    if args.random_order:
+        np.random.default_rng(args.seed).shuffle(books)
+        waiting = set(pending)
+        pending = [t for t in books if t in waiting]
     if args.reverse:
         pending.reverse()
     for text_id in tqdm(pending, desc="measuring", unit="book"):

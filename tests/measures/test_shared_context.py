@@ -7,7 +7,7 @@ import pytest
 import torch
 from transformers import GPTNeoXConfig, GPTNeoXForCausalLM
 
-from novel_popularity.measures import sample_sharing_context
+from novel_popularity.measures import sample_in_windows, sample_sharing_context
 
 VOCAB, CONTEXT, SAMPLES, MAX_NEW = 40, 16, 4, 20
 
@@ -78,6 +78,35 @@ def test_sharing_the_context_draws_what_separate_sequences_draw() -> None:
     assert result == expected
     # Samples left the batch at different steps, which is where the bookkeeping could go wrong.
     assert len({len(row) for rows in result for row in rows}) > 3
+
+
+def test_reading_windows_draws_what_separate_sequences_draw() -> None:
+    model = _model()
+    tokens = np.random.default_rng(0).integers(0, VOCAB, size=75).astype(np.int32)
+    window = 36
+    # Windows begin at 0, 20 and 40; the last one runs past the end of the text.
+    starts, begins = [16, 25, 35, 36, 58, 74], [0, 0, 0, 20, 40, 40]
+    seeds = list(range(len(starts) * SAMPLES))
+    result = sample_in_windows(
+        model,
+        tokens,
+        starts,
+        context_tokens=CONTEXT,
+        window_tokens=window,
+        n_samples=SAMPLES,
+        max_new_tokens=MAX_NEW,
+        seeds=seeds,
+        is_done=_is_done,
+        device=torch.device("cpu"),
+    )
+    expected = [
+        [
+            _one_at_a_time(model, tokens[begin:start].tolist(), seeds[s * SAMPLES + k])
+            for k in range(SAMPLES)
+        ]
+        for s, (start, begin) in enumerate(zip(starts, begins, strict=True))
+    ]
+    assert result == expected
 
 
 def test_a_model_with_recurrent_layers_is_refused() -> None:
