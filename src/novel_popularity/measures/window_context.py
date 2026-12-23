@@ -21,7 +21,7 @@ from .forward import COMPACT_BELOW
 from .shared_context import can_share_context, pick_tokens, uniform_draws
 
 ATTENTION = "window_and_own"
-FIRST_SLOTS = 16
+FIRST_SLOTS = 24
 """Steps the samples' own keys are allocated for at first; doubled when they run out."""
 
 
@@ -54,10 +54,12 @@ class _WindowLayer(StaticLayer):  # type: ignore[no-untyped-call]
         return self, self  # type: ignore[return-value]  # read by _attend, not as tensors
 
     def start_samples(self, n_queries: int) -> None:
-        keys, _ = self.read_window()
+        keys, values = self.read_window()
         batch, heads, _, width = keys.shape
         shape = (batch, n_queries, heads, FIRST_SLOTS, width)
         self.own = (keys.new_empty(shape), keys.new_empty(shape))
+        # Converted once here rather than at every step; see _attend.
+        self.window = (keys.to(torch.promote_types(keys.dtype, torch.float32)), values)
 
     def read_window(self) -> tuple[torch.Tensor, torch.Tensor]:
         if self.window is None:
@@ -100,15 +102,19 @@ def _attend(
         raise TypeError("samples need the window's layer, a mask and a scaling")
     window_keys, window_values = key.read_window()
     own_keys, own_values = _both(lambda t: t[:, :, :, : key.steps], key.own)
-    query = query * scaling
-    to_window = (query @ window_keys.transpose(2, 3)).float()
+    # The scores are kept in float32, as inside the fused kernels: rounded to float16 they
+    # tripled the error of the probabilities. The weighted sums can stay in the model's dtype.
+    exact = window_keys.dtype
+    scaled = query.to(exact) * scaling
+    to_window = scaled @ window_keys.transpose(2, 3)
     to_window = to_window.masked_fill_(attention_mask, float("-inf"))
-    to_own = (query.transpose(1, 2)[:, :, :, None] @ own_keys.transpose(3, 4)).float()
+    to_own = scaled.transpose(1, 2)[:, :, :, None] @ own_keys.to(exact).transpose(3, 4)
     scores = torch.cat([to_window, to_own[:, :, :, 0].transpose(1, 2)], dim=-1)
     weights = torch.softmax(scores, dim=-1).to(query.dtype)
     n_window = window_keys.shape[2]
+    from_window = weights[..., :n_window] @ window_values
     from_own = weights[..., n_window:].transpose(1, 2)[:, :, :, None] @ own_values
-    output = weights[..., :n_window] @ window_values + from_own[:, :, :, 0].transpose(1, 2)
+    output = from_window + from_own[:, :, :, 0].transpose(1, 2)
     return output.transpose(1, 2), None
 
 
