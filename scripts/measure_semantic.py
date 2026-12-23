@@ -57,6 +57,9 @@ from novel_popularity.surprisal import LoadedLM, load_causal_lm, resolve_revisio
 
 logger = logging.getLogger(__name__)
 
+EMBED_TOGETHER = 256
+"""Texts the embedder reads at once; the longest of them sets the padding of all."""
+
 
 def books_to_measure(matches: Path, min_words: int, max_words: int) -> list[int]:
     table = pd.read_parquet(matches, columns=["text_id", "match", "n_words"])
@@ -163,18 +166,27 @@ def sample_batch(
 
 
 def batches(selected: list[int], starts: list[int], args: argparse.Namespace) -> list[list[int]]:
-    """The sentences sampled together: ``--batch-size`` of them, or those of as many windows."""
+    """The sentences sampled together: ``--batch-size`` of them, or whole windows of sentences
+    whose samples, padded to the fullest window, number at most ``--batch-size``."""
     if args.window_tokens is None:
         return [
             selected[at : at + args.batch_size] for at in range(0, len(selected), args.batch_size)
         ]
-    windows = window_of(starts, args.context_tokens, args.window_tokens)
-    present = np.unique(windows)
-    of_batch = np.searchsorted(present, windows) // args.batch_size
-    return [
-        [i for i, b in zip(selected, of_batch, strict=True) if b == batch]
-        for batch in range(int(of_batch[-1]) + 1)
-    ]
+    windows: dict[int, list[int]] = {}
+    for i, window in zip(
+        selected, window_of(starts, args.context_tokens, args.window_tokens).tolist(), strict=True
+    ):
+        windows.setdefault(window, []).append(i)
+    # Windows of similar size together, the fullest first, so little is padded.
+    together: list[list[list[int]]] = []
+    for window_sentences in sorted(windows.values(), key=len, reverse=True):
+        if together:
+            padded = len(together[-1][0]) * (len(together[-1]) + 1) * args.n_continuations
+            if padded <= args.batch_size:
+                together[-1].append(window_sentences)
+                continue
+        together.append([window_sentences])
+    return [sorted(i for window in group for i in window) for group in together]
 
 
 def measure_book(
@@ -241,7 +253,7 @@ def measure_book(
                 }
             )
     logger.info("%d: %d sentences, seconds by stage %s", stored.text_id, len(rows), timer.totals)
-    table = pd.DataFrame(rows)
+    table = pd.DataFrame(rows).sort_values("sentence", ignore_index=True)
     tau, span_words = word_positions(stored.text, [spans[i] for i in selected], spans[first][0])
     table["tau"] = tau
     table["span_words"] = span_words
@@ -273,7 +285,10 @@ def main() -> int:
     parser.add_argument("--embedder", required=True, help="e, a Sentence Transformers model")
     parser.add_argument("--embedder-revision", default="main")
     parser.add_argument(
-        "--batch-size", type=int, required=True, help="sentences (or windows) sampled together"
+        "--batch-size",
+        type=int,
+        required=True,
+        help="sentences sampled together; with --window-tokens, continuations",
     )
     parser.add_argument(
         "--window-tokens",
@@ -319,7 +334,7 @@ def main() -> int:
         args.embedder,
         revision=resolve_revision(args.embedder, args.embedder_revision),
         device=args.device,
-        batch_size=args.n_continuations + 1,
+        batch_size=EMBED_TOGETHER,
     )
     segmenter = SaTSegmenter(device=args.device)
 
