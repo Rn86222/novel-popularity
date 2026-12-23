@@ -165,6 +165,32 @@ def sample_batch(
     )
 
 
+def sample_within_memory(
+    lm: LoadedLM,
+    ending: frozenset[int],
+    token_ids: npt.NDArray[np.int32],
+    starts: list[int],
+    seeds: list[int],
+    args: argparse.Namespace,
+    device: torch.device,
+) -> list[list[list[int]]]:
+    """:func:`sample_batch`, in halves when another job on the GPU leaves too little memory."""
+    try:
+        return sample_batch(lm, ending, token_ids, starts, seeds, args, device)
+    except torch.OutOfMemoryError:
+        if len(starts) == 1:
+            raise
+        logger.warning("out of memory with %d sentences; trying halves", len(starts))
+    # Outside the handler, whose traceback keeps the failed batch's tensors alive.
+    torch.cuda.empty_cache()
+    half = len(starts) // 2
+    cut = half * args.n_continuations
+    return [
+        *sample_within_memory(lm, ending, token_ids, starts[:half], seeds[:cut], args, device),
+        *sample_within_memory(lm, ending, token_ids, starts[half:], seeds[cut:], args, device),
+    ]
+
+
 def batches(selected: list[int], starts: list[int], args: argparse.Namespace) -> list[list[int]]:
     """The sentences sampled together: ``--batch-size`` of them, or whole windows of sentences
     whose samples, padded to the fullest window, number at most ``--batch-size``."""
@@ -219,7 +245,7 @@ def measure_book(
         unit="batch",
         leave=False,
     ):
-        drawn = sample_batch(
+        drawn = sample_within_memory(
             lm,
             ending,
             token_ids,
