@@ -117,6 +117,7 @@ def sample_batch(
     token_ids: npt.NDArray[np.int32],
     starts: list[int],
     seeds: list[int],
+    n_samples: int,
     args: argparse.Namespace,
     device: torch.device,
 ) -> list[list[list[int]]]:
@@ -132,7 +133,7 @@ def sample_batch(
             starts,
             context_tokens=args.context_tokens,
             window_tokens=args.window_tokens,
-            n_samples=args.n_continuations,
+            n_samples=n_samples,
             max_new_tokens=args.max_new_tokens,
             seeds=seeds,
             is_done=done,
@@ -144,7 +145,7 @@ def sample_batch(
             token_ids,
             starts,
             context_tokens=args.context_tokens,
-            n_samples=args.n_continuations,
+            n_samples=n_samples,
             max_new_tokens=args.max_new_tokens,
             seeds=seeds,
             is_done=done,
@@ -156,7 +157,7 @@ def sample_batch(
         token_ids,
         starts,
         context_tokens=args.context_tokens,
-        n_samples=args.n_continuations,
+        n_samples=n_samples,
         max_new_tokens=args.max_new_tokens,
         new_cache=lambda: StaticCache(config=lm.model.config, max_cache_len=cache_length),
         generators=[torch.Generator(device=device).manual_seed(seed) for seed in seeds],
@@ -171,12 +172,13 @@ def sample_within_memory(
     token_ids: npt.NDArray[np.int32],
     starts: list[int],
     seeds: list[int],
+    n_samples: int,
     args: argparse.Namespace,
     device: torch.device,
 ) -> list[list[list[int]]]:
     """:func:`sample_batch`, in halves when another job on the GPU leaves too little memory."""
     try:
-        return sample_batch(lm, ending, token_ids, starts, seeds, args, device)
+        return sample_batch(lm, ending, token_ids, starts, seeds, n_samples, args, device)
     except torch.OutOfMemoryError:
         if len(starts) == 1:
             raise
@@ -184,14 +186,20 @@ def sample_within_memory(
     # Outside the handler, whose traceback keeps the failed batch's tensors alive.
     torch.cuda.empty_cache()
     half = len(starts) // 2
-    cut = half * args.n_continuations
+    cut = half * n_samples
+    parts = ((starts[:half], seeds[:cut]), (starts[half:], seeds[cut:]))
     return [
-        *sample_within_memory(lm, ending, token_ids, starts[:half], seeds[:cut], args, device),
-        *sample_within_memory(lm, ending, token_ids, starts[half:], seeds[cut:], args, device),
+        drawn
+        for part, part_seeds in parts
+        for drawn in sample_within_memory(
+            lm, ending, token_ids, part, part_seeds, n_samples, args, device
+        )
     ]
 
 
-def batches(selected: list[int], starts: list[int], args: argparse.Namespace) -> list[list[int]]:
+def batches(
+    selected: list[int], starts: list[int], n_samples: int, args: argparse.Namespace
+) -> list[list[int]]:
     """The sentences sampled together: ``--batch-size`` of them, or whole windows of sentences
     whose samples, padded to the fullest window, number at most ``--batch-size``."""
     if args.window_tokens is None:
@@ -207,7 +215,7 @@ def batches(selected: list[int], starts: list[int], args: argparse.Namespace) ->
     together: list[list[list[int]]] = []
     for window_sentences in sorted(windows.values(), key=len, reverse=True):
         if together:
-            padded = len(together[-1][0]) * (len(together[-1]) + 1) * args.n_continuations
+            padded = len(together[-1][0]) * (len(together[-1]) + 1) * n_samples
             if padded <= args.batch_size:
                 together[-1].append(window_sentences)
                 continue
@@ -223,7 +231,9 @@ def measure_book(
     embedder: SentenceEmbedder,
     args: argparse.Namespace,
     device: torch.device,
+    earlier: dict[int, list[str]],
 ) -> pd.DataFrame | None:
+    """``earlier`` holds the first continuations of each sentence, when an earlier run drew them."""
     encoded = lm.tokenizer(stored.text, add_special_tokens=False, return_offsets_mapping=True)
     token_ids = np.asarray(encoded["input_ids"], dtype=np.int32)
     offsets = np.asarray(encoded["offset_mapping"], dtype=np.int64).reshape(-1, 2)
@@ -237,10 +247,13 @@ def measure_book(
     chosen = select_evenly(first, len(spans), n_sentences)
     selected = [int(i) for i in chosen if ranges[i, 1] > ranges[i, 0]]
     k = args.n_continuations
+    n_earlier = len(next(iter(earlier.values()))) if earlier else 0
+    if earlier and set(earlier) != set(selected):
+        raise ValueError(f"{stored.text_id}: the earlier run measured other sentences")
     rows: list[dict[str, object]] = []
     timer = StageTimer()
     for batch in tqdm(
-        batches(selected, [int(ranges[i, 0]) for i in selected], args),
+        batches(selected, [int(ranges[i, 0]) for i in selected], k - n_earlier, args),
         desc=f"{stored.text_id}",
         unit="batch",
         leave=False,
@@ -250,12 +263,23 @@ def measure_book(
             ending,
             token_ids,
             [int(ranges[i, 0]) for i in batch],
-            [sample_seed(args.seed, stored.text_id, i, n) for i in batch for n in range(k)],
+            [
+                sample_seed(args.seed, stored.text_id, i, n)
+                for i in batch
+                for n in range(n_earlier, k)
+            ],
+            k - n_earlier,
             args,
             device,
         )
         timer.lap("lm")
-        cut = first_sentences([decode(lm, row) for rows_of in drawn for row in rows_of], segmenter)
+        new = first_sentences([decode(lm, row) for rows_of in drawn for row in rows_of], segmenter)
+        step = k - n_earlier
+        cut = [
+            text
+            for n, i in enumerate(batch)
+            for text in (*earlier.get(i, []), *new[n * step : (n + 1) * step])
+        ]
         timer.lap("sat")
         sentences = [stored.text[spans[i][0] : spans[i][1]] for i in batch]
         embedded = embedder([*sentences, *cut])
@@ -288,6 +312,30 @@ def measure_book(
     )
     table["text_chars"] = len(stored.text)
     return table
+
+
+def earlier_continuations(run: Path | None, text_id: int) -> dict[int, list[str]]:
+    """Sentence -> its continuations in ``run``, empty where the book was not measured."""
+    path = run / f"{text_id}.parquet" if run is not None else None
+    if path is None or not path.exists():
+        return {}
+    table = pd.read_parquet(path, columns=["sentence", "continuations"])
+    return {
+        int(i): list(texts)
+        for i, texts in zip(table["sentence"], table["continuations"], strict=True)
+    }
+
+
+def check_extendable(run: Path, settings: dict[str, object]) -> None:
+    """Samples are seeded by their number, so a run that differs only in having fewer of them
+    holds the first samples of this one."""
+    manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    earlier, wanted = manifest["settings"], json.loads(json.dumps(settings))
+    differing = {k for k in earlier.keys() | wanted.keys() if earlier.get(k) != wanted.get(k)}
+    if differing != {"n_continuations"} or (
+        earlier["n_continuations"] >= wanted["n_continuations"]
+    ):
+        raise ValueError(f"{run.name} cannot be extended; it differs in {sorted(differing)}")
 
 
 def main() -> int:
@@ -327,6 +375,12 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None, help="measure only the first n books")
     parser.add_argument(
         "--text-ids", type=int, nargs="+", default=None, help="measure only these books"
+    )
+    parser.add_argument(
+        "--extend",
+        type=Path,
+        default=None,
+        help="a run with fewer continuations and the same settings, whose books keep theirs",
     )
     parser.add_argument(
         "--random-order",
@@ -387,6 +441,8 @@ def main() -> int:
     }
     if args.window_tokens is not None:
         settings["window_tokens"] = args.window_tokens
+    if args.extend is not None:
+        check_extendable(args.extend, settings)
     selection = "all" if args.n_sentences is None else f"m{args.n_sentences}"
     run = resolve_run(
         "semantic_measures",
@@ -424,7 +480,10 @@ def main() -> int:
         if path is None:
             logger.warning("%d has no preprocessed text in %s", text_id, args.prose_run)
             continue
-        table = measure_book(StoredProse.load(path), lm, ending, segmenter, embedder, args, device)
+        earlier = earlier_continuations(args.extend, text_id)
+        table = measure_book(
+            StoredProse.load(path), lm, ending, segmenter, embedder, args, device, earlier
+        )
         if table is not None:
             # Renamed into place, so a book cut off mid-write is measured again on resume.
             partial = destination / f"{text_id}.parquet.partial"
