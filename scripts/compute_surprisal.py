@@ -1,6 +1,8 @@
 """Draw a corpus, preprocess it, and compute surprisal; see docs/pipeline.md.
 
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --prose-only
+rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id> --prose-only \
+    --only-matched <matches.parquet>
 rye run python scripts/compute_surprisal.py --corpus gutenberg --model <hf id>
 """
 
@@ -11,8 +13,10 @@ import logging
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
+import pandas as pd
 import torch
 
 from novel_popularity import pipeline
@@ -27,6 +31,7 @@ from novel_popularity.corpus import (
     html_prose_label,
 )
 from novel_popularity.corpus.gutenberg import MAX_WORDS, MIN_WORDS
+from novel_popularity.popularity.goodreads import MATCHED
 from novel_popularity.surprisal import (
     DEFAULT_CONTEXT_PREFIX,
     DEFAULT_WINDOW_SIZE,
@@ -66,7 +71,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-words", type=int, default=MAX_WORDS, help="Gutenberg: longest body to draw"
     )
-    parser.add_argument("--dtype", choices=["bfloat16", "float32"], default="bfloat16")
+    parser.add_argument("--dtype", choices=["bfloat16", "float16", "float32"], default="bfloat16")
     parser.add_argument("--batch-size", type=int, default=1, help="windows per forward pass")
     parser.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
     parser.add_argument(
@@ -88,7 +93,18 @@ def parse_args() -> argparse.Namespace:
         "--prose-only", action="store_true", help="write the preprocessed text and exit"
     )
     parser.add_argument(
+        "--entropy",
+        action="store_true",
+        help="also store the entropy of each predicted distribution",
+    )
+    parser.add_argument(
         "--preprocess-device", default="cuda", help="device for the sentence segmenter"
+    )
+    parser.add_argument(
+        "--only-matched",
+        type=Path,
+        default=None,
+        help="matches.parquet: keep only the drawn books matched to a Goodreads work",
     )
     return parser.parse_args()
 
@@ -105,6 +121,12 @@ def main() -> int:
         print("the draw is empty; nothing to score", file=sys.stderr)
         return 1
     print(f"=== drew {len(corpus)} books")
+
+    if args.only_matched is not None:
+        matches = pd.read_parquet(args.only_matched, columns=["text_id", "match"])
+        matched = {int(t) for t in matches.loc[matches["match"] == MATCHED, "text_id"]}
+        corpus = corpus[corpus["text_id"].astype(int).isin(matched)].reset_index(drop=True)
+        print(f"=== {len(corpus)} of the drawn books are matched to Goodreads")
 
     shard = corpus.iloc[args.shard :: args.n_shards] if args.n_shards > 1 else corpus
     if args.n_shards > 1:
@@ -130,6 +152,7 @@ def main() -> int:
         batch_size=args.batch_size,
         dtype=getattr(torch, args.dtype),
         preprocessing=label,
+        entropy=args.entropy,
     )
     run = pipeline.scoring_run(scorer.metadata, prose_slug=prose.slug, date=args.date)
     print(f"=== run: {run.directory}\n=== prose: {prose.directory}")

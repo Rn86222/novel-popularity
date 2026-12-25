@@ -10,7 +10,7 @@
 |---|---|---|
 | 抽出 | `outputs/corpus/<run>/draw.parquet` | コーパス、冊数、seed |
 | 前処理 | `outputs/prose/<run>/<id>.json` | コーパス、前処理 |
-| surprisal の計算 | `outputs/scores/<run>/surprisal/<id>.npz` | モデルとリビジョン、tokenizer、dtype、窓、前処理 |
+| surprisal の計算 | `outputs/scores/<run>/surprisal/<id>.npz`（`--entropy` を付けると各位置の予測の entropy も入る） | モデルとリビジョン、tokenizer、dtype、窓、前処理、entropy の有無 |
 | 単位ごとの集計 | `outputs/scores/<run>/units/<id>.parquet` | 集計の規則（`AGGREGATION_VERSION`） |
 
 各ディレクトリの `manifest.json` に設定一式が入る。設定が違う出力は別のディレクトリに入り、混ざらない。

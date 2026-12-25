@@ -30,6 +30,8 @@ class ScoringMetadata:
     """Label of the preprocessing the text went through."""
     batch_size: int = 1
     """Windows per forward pass; changes values only by floating-point summation order."""
+    entropy: bool = False
+    """Whether the entropy of each predicted distribution was stored with the surprisal."""
 
     def comparability_key(self) -> tuple[str, ...]:
         """Fields that must agree before two sequences may be pooled."""
@@ -41,18 +43,21 @@ class ScoringMetadata:
             str(self.window_size),
             str(self.context_prefix),
             self.preprocessing,
+            str(self.entropy),
         )
 
 
 @dataclass(frozen=True)
 class ScoredDocument:
-    """Surprisal in nats, aligned with ``token_ids``; position 0 is NaN."""
+    """Surprisal in nats, aligned with ``token_ids``; position 0 is NaN. ``entropy``, when
+    stored, is the entropy in nats of the distribution each token was drawn against."""
 
     token_ids: npt.NDArray[np.int32]
     surprisal: npt.NDArray[np.float32]
     metadata: ScoringMetadata
     doc_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    entropy: npt.NDArray[np.float32] | None = None
 
     def __post_init__(self) -> None:
         if self.token_ids.shape != self.surprisal.shape:
@@ -64,6 +69,8 @@ class ScoredDocument:
             raise ValueError(f"expected 1-D sequences, got {self.token_ids.ndim}-D")
         if len(self.surprisal) and not np.isnan(self.surprisal[0]):
             raise ValueError("position 0 must be NaN: it has no preceding context")
+        if self.entropy is not None and self.entropy.shape != self.surprisal.shape:
+            raise ValueError("entropy must align with surprisal")
 
     @property
     def n_tokens(self) -> int:
@@ -77,14 +84,16 @@ class ScoredDocument:
     def save(self, path: Path) -> None:
         """Save as one ``.npz`` with the metadata."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            path,
-            token_ids=self.token_ids,
-            surprisal=self.surprisal,
-            metadata=json.dumps(asdict(self.metadata)),
-            doc_id=self.doc_id or "",
-            extra=json.dumps(self.extra),
-        )
+        fields: dict[str, Any] = {
+            "token_ids": self.token_ids,
+            "surprisal": self.surprisal,
+            "metadata": json.dumps(asdict(self.metadata)),
+            "doc_id": self.doc_id or "",
+            "extra": json.dumps(self.extra),
+        }
+        if self.entropy is not None:
+            fields["entropy"] = self.entropy
+        np.savez_compressed(path, **fields)
 
     @classmethod
     def load(cls, path: Path) -> ScoredDocument:
@@ -96,4 +105,5 @@ class ScoredDocument:
                 metadata=ScoringMetadata(**json.loads(str(f["metadata"]))),
                 doc_id=doc_id or None,
                 extra=json.loads(str(f["extra"])),
+                entropy=f["entropy"] if "entropy" in f.files else None,
             )

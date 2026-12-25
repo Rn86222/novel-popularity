@@ -29,3 +29,19 @@ def test_roundtrip_preserves_values_and_provenance(tmp_path: Path) -> None:
     assert loaded.metadata == original.metadata
     assert loaded.doc_id == original.doc_id
     assert loaded.extra == original.extra
+
+
+def test_entropy_survives_the_roundtrip_and_is_absent_unless_stored(tmp_path: Path) -> None:
+    plain = make_document()
+    with_entropy = ScoredDocument(
+        token_ids=plain.token_ids,
+        surprisal=plain.surprisal,
+        metadata=plain.metadata,
+        entropy=np.linspace(0, 1, 5, dtype=np.float32),
+    )
+    with_entropy.save(tmp_path / "e.npz")
+    plain.save(tmp_path / "p.npz")
+    loaded = ScoredDocument.load(tmp_path / "e.npz").entropy
+    assert loaded is not None
+    np.testing.assert_array_equal(loaded, with_entropy.entropy)
+    assert ScoredDocument.load(tmp_path / "p.npz").entropy is None

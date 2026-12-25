@@ -43,8 +43,11 @@ def aggregate(
     offsets: Offsets,
     text: str,
     spans: Sequence[tuple[int, int]],
+    *,
+    entropy: npt.NDArray[np.float32] | None = None,
 ) -> pd.DataFrame:
-    """One row per unit: total surprisal in nats and the lengths to normalise it by."""
+    """One row per unit: total surprisal in nats and the lengths to normalise it by, the
+    variance of its tokens' surprisal, and their mean entropy when ``entropy`` is given."""
     unit = unit_of_tokens(offsets, spans)
     pieces = [text[start:end] for start, end in offsets]
     blank = np.asarray([not piece.strip() for piece in pieces], dtype=bool)
@@ -63,6 +66,15 @@ def aggregate(
     n_tokens = per_unit(owned).astype(np.int64)
     n_scored = per_unit(owned & scored).astype(np.int64)
     total = per_unit(owned & scored, values)
+    squares = per_unit(owned & scored, values**2)
+    entropy_total = (
+        per_unit(owned & scored, np.where(scored, entropy, 0.0).astype(np.float64))
+        if entropy is not None
+        else np.full(len(spans), np.nan)
+    )
+    first_token = np.full(len(spans), -1, dtype=np.int64)
+    positions = np.flatnonzero(owned)
+    first_token[unit[positions][::-1]] = positions[::-1]
     blank_total = per_unit(owned & scored & blank, values)
     starts = np.asarray([start for start, _ in spans], dtype=np.int64)
     ends = np.asarray([end for _, end in spans], dtype=np.int64)
@@ -82,6 +94,11 @@ def aggregate(
                 "surprisal_sum": total,
                 "blank_surprisal_sum": blank_total,
                 "surprisal_per_token": np.where(n_scored > 0, total / n_scored, np.nan),
+                "surprisal_var": np.where(
+                    n_scored > 0, squares / n_scored - (total / n_scored) ** 2, np.nan
+                ),
+                "entropy_per_token": np.where(n_scored > 0, entropy_total / n_scored, np.nan),
+                "first_token": first_token,
                 "surprisal_per_char": np.where(complete, total / n_chars, np.nan),
                 "bits_per_byte": np.where(complete, total / math.log(2) / n_bytes, np.nan),
             }
