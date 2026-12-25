@@ -49,6 +49,28 @@ def semantic_measures(sentence: Embeddings, samples: Embeddings) -> SemanticMeas
     )
 
 
+def measures_of_samples(
+    z_sentence: npt.NDArray[np.float64], z_samples: npt.NDArray[np.float64], samples: Sequence[int]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """``S_sem`` and ``H_sem`` of ``n`` sentences from only the continuations ``samples``.
+
+    ``z_sentence`` is ``(n, K)``; ``z_samples`` is ``(n, K (K - 1) / 2)``, the similarities
+    between continuations ``j < k`` in the order of ``np.triu_indices(K, 1)``.
+    """
+    n, n_samples = z_sentence.shape
+    upper = np.triu_indices(n_samples, 1)
+    if z_samples.shape != (n, len(upper[0])):
+        raise ValueError("z_samples does not hold every pair of the continuations")
+    if len(samples) < 2:
+        raise ValueError("semantic entropy needs at least two samples")
+    among = np.zeros((n, n_samples, n_samples))
+    among[:, upper[0], upper[1]] = z_samples
+    among += among.transpose(0, 2, 1)
+    chosen = list(samples)
+    to_others = among[np.ix_(range(n), chosen, chosen)].sum(axis=2) / (len(chosen) - 1)
+    return -np.log(z_sentence[:, chosen].mean(axis=1)), -np.log(to_others).mean(axis=1)
+
+
 Splitter = Callable[[Sequence[str]], list[list[Span]]]
 """Sentence spans within each paragraph, as :class:`~novel_popularity.corpus.SaTSegmenter`."""
 
