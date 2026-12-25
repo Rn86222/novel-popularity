@@ -3,7 +3,7 @@
 The token quantities come from scoring runs made with --entropy (and their unit tables from
 scripts/aggregate_units.py), the semantic ones from scripts/measure_semantic.py. Writes
 outputs/features/<run>/books.parquet (one row per book measured by every source given) and
-the semantic features from each half of their sentences to halves.parquet, for the
+the semantic features from each half of the continuations to halves.parquet, for the
 reliability check.
 
 rye run python scripts/build_features.py --matches <matches.parquet> \
@@ -38,6 +38,18 @@ from novel_popularity.pipeline import StoredProse, units_dir
 logger = logging.getLogger(__name__)
 
 BOOK_COLUMNS = ["text_id", "author", "genre", "ratings_count", "average_rating"]
+SEMANTIC_COLUMNS = [
+    "sentence",
+    "s_sem",
+    "h_sem",
+    "z_sentence",
+    "z_samples",
+    "tau",
+    "span_words",
+    "paragraph",
+    "text_chars",
+]
+"""All but the text of the continuations, which would take most of the memory."""
 SHARED_SCORE_SETTINGS = (
     "model_id",
     "model_revision",
@@ -84,7 +96,9 @@ def semantic_tables(runs: list[Path]) -> dict[int, pd.DataFrame]:
     if len(differing) > 1:
         logger.warning("the semantic runs differ in more than their word range")
     return {
-        int(path.stem): pd.read_parquet(path).sort_values("sentence").reset_index(drop=True)
+        int(path.stem): pd.read_parquet(path, columns=SEMANTIC_COLUMNS)
+        .sort_values("sentence")
+        .reset_index(drop=True)
         for run in runs
         for path in sorted(run.glob("*.parquet"))
     }

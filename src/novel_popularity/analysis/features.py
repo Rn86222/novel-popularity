@@ -7,6 +7,7 @@ import pandas as pd
 
 from novel_popularity.analysis.shape import Series, ShapeParams, shape_features, spearman_brown
 from novel_popularity.measures.length import LENGTH_ADJUSTED, length_residuals
+from novel_popularity.measures.semantic import measures_of_samples
 
 MEASURES = ("s_tok", "s_sem", "h_tok", "h_sem", "u")
 SHAPE_NAMES = ("V", "R", "M", "D", "F")
@@ -68,14 +69,21 @@ def level_and_spread(sentences: pd.DataFrame) -> dict[str, float]:
 def half_features(
     sentences: pd.DataFrame, params: ShapeParams, seed: int, text_id: int, *, stream: int = 0
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Features from every other measured sentence, starting with the first and the second.
+    """Semantic features of a book from the first and from the second half of each sentence's
+    continuations: every sentence is measured, so only the sampling varies between halves.
 
     ``stream`` keeps tables of one book (token and semantic measures) on separate draws.
     """
-    return (
-        book_features(sentences.iloc[0::2], params, book_rng(seed, text_id, 3 * stream + 1)),
-        book_features(sentences.iloc[1::2], params, book_rng(seed, text_id, 3 * stream + 2)),
-    )
+    z_sentence = np.stack(sentences["z_sentence"].tolist()).astype(np.float64)
+    z_samples = np.stack(sentences["z_samples"].tolist()).astype(np.float64)
+    half = z_sentence.shape[1] // 2
+
+    def features(samples: range, draw: int) -> dict[str, float]:
+        s_sem, h_sem = measures_of_samples(z_sentence, z_samples, samples)
+        table = sentences[["tau", "paragraph", "span_words"]].assign(s_sem=s_sem, h_sem=h_sem)
+        return book_features(table, params, book_rng(seed, text_id, 3 * stream + draw))
+
+    return features(range(half), 1), features(range(half, 2 * half), 2)
 
 
 def reliability(first: pd.DataFrame, second: pd.DataFrame) -> pd.Series:
